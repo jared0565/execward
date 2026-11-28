@@ -11,6 +11,8 @@
  * time limit is closed in its safe state. Nothing is ever approved by default.
  */
 import type { AuditLog } from "../audit/log";
+import type { PlannedWrite } from "../broker/change-set";
+import type { CommitOutcome } from "../broker/commit";
 import { RETENTION } from "../limits";
 import type { Escalation } from "../code-tool/attempts";
 import type { RunReport } from "../contracts/code-tool";
@@ -184,6 +186,31 @@ export const ESCALATION_MENU: Readonly<Record<Trigger, TriggerSpec>> = {
   },
 };
 
+/** The options offered on a held change set. The other two in the PRD's table are not built: see docs/decisions/3.1.4-approval.md. */
+export const HELD_SET_OPTIONS: readonly string[] = ["reject", "approve_as_shown"];
+
+/** What became of a held change set once the owner approved it. Counts and codes: never an argument. */
+export interface HeldSetResult {
+  readonly status: Exclude<CommitOutcome["status"], "held">;
+  readonly at: number;
+  /** Writes sent and accepted by this commit. */
+  readonly made: number;
+  /** Writes an earlier run had already made, so not sent again (FR-15). */
+  readonly alreadyMade: number;
+  readonly failedAt?: number;
+  readonly errorCode?: string;
+}
+
+/**
+ * A change set waiting for the owner (FR-11, task 3.1.4): the writes exactly as
+ * they were checked and will be sent, and the hash an approval must name (FR-30).
+ */
+export interface HeldChangeSet {
+  readonly hash: string;
+  readonly writes: readonly PlannedWrite[];
+  readonly result?: HeldSetResult;
+}
+
 export interface EscalationItem {
   readonly id: string;
   readonly trigger: Trigger;
@@ -197,6 +224,8 @@ export interface EscalationItem {
   readonly context: EscalationContext;
   /** For a cross-check disagreement: every figure the run declared, with both values (FR-43). */
   readonly figures?: readonly CheckedFigure[];
+  /** For a tier-2 action: the writes that wait, and later what became of them. */
+  readonly changeSet?: HeldChangeSet;
   readonly options: readonly EscalationOption[];
   readonly recommended: { readonly optionId: string; readonly rule: string };
   readonly safeAction: string;
@@ -255,12 +284,21 @@ export interface RaiseInput {
   readonly report?: RunReport;
   readonly context?: EscalationContext;
   readonly figures?: readonly CheckedFigure[];
+  /** For `tier2_action`: the checked set and its hash. */
+  readonly changeSet?: { readonly hash: string; readonly writes: readonly PlannedWrite[] };
 }
+
+/** Sends a held set the owner approved. It must re-run every check and never throw. */
+export type HeldSetCommitter = (held: { readonly project: string; readonly runId: string; readonly hash: string; readonly writes: readonly PlannedWrite[] }) => Promise<CommitOutcome>;
 
 export interface EscalationQueue {
   raise(input: RaiseInput): Promise<EscalationItem>;
   list(principal: Principal): Promise<EscalationItem[]>;
-  resolve(principal: Principal, id: string, optionId: string, reason?: string): Promise<EscalationItem>;
+  /**
+   * `shownHash`: for approving a held change set, the hash of the set the owner
+   * was shown. It must be the stored set's hash (FR-30).
+   */
+  resolve(principal: Principal, id: string, optionId: string, reason?: string, shownHash?: string): Promise<EscalationItem>;
   /** Closes items past their time limit, in their safe state. Run on a schedule. */
   expire(): Promise<EscalationItem[]>;
   /** Choices repeated often enough to be offered as rules. Listing them changes nothing. */
@@ -276,6 +314,11 @@ export interface EscalationDeps {
   readonly newId: () => string;
   /** Told about each new item, for notifications. A failure here never loses the item. */
   readonly onRaised?: (item: EscalationItem) => void | Promise<void>;
+  /**
+   * Sends a held change set once the owner has approved it (task 3.1.4). Without
+   * it a held set can be rejected or left to expire, and never approved.
+   */
+  readonly commitHeldSet?: HeldSetCommitter;
 }
 
 /** Which trigger a closed task belongs to. `undefined`: it is not a matter for the queue. */
@@ -304,6 +347,13 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
       }
       const context = input.context ?? {};
       const now = deps.now();
+      const held = input.trigger === "tier2_action" ? input.changeSet : undefined;
+      // A held set can be rejected or approved as shown. A draft or an edited version cannot be made yet.
+      const options = held === undefined ? spec.options : spec.options.filter((option) => HELD_SET_OPTIONS.includes(option.id));
+      const suggested = spec.recommend(context);
+      const recommended = options.some((option) => option.id === suggested.optionId)
+        ? suggested
+        : { optionId: "reject", rule: "Reject, unless you have read every call shown and know where each one goes. ExecWard cannot tell that for you, and cannot save a draft yet." };
       const item: EscalationItem = {
         id: deps.newId(),
         trigger: input.trigger,
@@ -315,9 +365,10 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         ...(input.error === undefined ? {} : { error: input.error }),
         ...(input.report === undefined ? {} : { report: input.report }),
         ...(input.figures === undefined ? {} : { figures: input.figures }),
+        ...(held === undefined ? {} : { changeSet: { hash: held.hash, writes: held.writes.map((write) => ({ ...write })) } }),
         context,
-        options: spec.options,
-        recommended: spec.recommend(context),
+        options,
+        recommended,
         safeAction: spec.safeAction,
         expiresAt: spec.expiresAfterMs === null ? null : now + spec.expiresAfterMs,
       };
@@ -351,7 +402,7 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
       return (await deps.store.all()).filter((item) => item.status === "open").sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.createdAt - b.createdAt);
     },
 
-    async resolve(principal, id, optionId, reason) {
+    async resolve(principal, id, optionId, reason, shownHash) {
       requireOwner(principal, deps.now());
       const item = await deps.store.get(id);
       if (item === undefined) throw new ConsoleChangeError("there is no such item");
@@ -388,10 +439,59 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         );
       }
 
+      // FR-11, FR-30: approving a held change set. Everything that can refuse it without
+      // sending anything is asked first, so a refusal here leaves the item open.
+      const approving = item.trigger === "tier2_action" && option.id !== "reject";
+      const held = item.changeSet;
+      const commit = deps.commitHeldSet;
+      if (approving) {
+        if (held === undefined) throw new ConsoleChangeError("this item holds no change set, so there is nothing to approve");
+        if (commit === undefined) throw new ConsoleChangeError("a change set cannot be sent from here yet; it can be rejected");
+        // What the owner read is what is approved. A page showing an older or a different set is refused.
+        if (shownHash === undefined || shownHash !== held.hash) throw new ConsoleChangeError("the change set shown is not the one stored. Reload the page and read it again");
+      }
+
       const resolved: EscalationItem = { ...item, status: "resolved", resolution: { optionId: option.id, by, at: deps.now(), ...(why ? { reason: why } : {}) } };
+      // Closed before anything is sent: an approval is used once, whatever comes of it.
       await deps.store.put(resolved);
-      await log("escalation_resolved", resolved, { optionId: option.id, by, ...(why ? { reason: why } : {}), recommended: item.recommended.optionId });
-      return resolved;
+      await log("escalation_resolved", resolved, { optionId: option.id, by, ...(why ? { reason: why } : {}), recommended: item.recommended.optionId, ...(held === undefined ? {} : { changeSetHash: held.hash }) });
+      if (!approving || held === undefined || commit === undefined) return resolved;
+
+      let outcome: CommitOutcome;
+      try {
+        // The committer reads each tool's policy and definition again and works the hash out
+        // again from the stored writes. However old the item is, nothing is sent on the
+        // strength of the checks made when it was raised (FR-46).
+        outcome = await commit({ project: item.project, runId: item.runId ?? `escalation-${item.id}`, hash: held.hash, writes: held.writes });
+      } catch {
+        outcome = { status: "dropped", error: { code: "sandbox_fault", message: "the change set could not be sent" } };
+      }
+      // An approved set is never handed back as waiting: that would be an approval that did nothing.
+      const status: HeldSetResult["status"] = outcome.status === "held" ? "dropped" : outcome.status;
+      const done = outcome.status === "committed" || outcome.status === "stopped" ? outcome.done : [];
+      const alreadyMade = done.filter((write) => write.alreadyMade === true).length;
+      const errorCode = outcome.status === "dropped" || outcome.status === "stopped" ? outcome.error.code : outcome.status === "held" ? "policy_denied" : undefined;
+      const result: HeldSetResult = {
+        status,
+        at: deps.now(),
+        made: done.length - alreadyMade,
+        alreadyMade,
+        ...(outcome.status === "stopped" ? { failedAt: outcome.failedAt } : {}),
+        ...(errorCode === undefined ? {} : { errorCode }),
+      };
+      const finished: EscalationItem = { ...resolved, changeSet: { ...held, result } };
+      // If this cannot be kept the audit entry below still says what happened.
+      await deps.store.put(finished).catch(() => undefined);
+      await log("change_set_committed", finished, {
+        by,
+        changeSetHash: held.hash,
+        planned: held.writes.length,
+        outcome: status,
+        done: done.map((write) => ({ index: write.index, path: write.path, ...(write.alreadyMade === true ? { alreadyMade: true } : {}) })),
+        ...(result.failedAt === undefined ? {} : { failedAt: result.failedAt }),
+        ...(errorCode === undefined ? {} : { errorCode }),
+      });
+      return finished;
     },
 
     async expire() {
@@ -415,6 +515,8 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         if (item.status !== "resolved" || item.resolution === undefined) continue;
         // A security exception is judged each time. It is never turned into a rule.
         if (item.trigger === "security_exception") continue;
+        // Nor is an approval: each change set is read and approved by a person (FR-30).
+        if (item.trigger === "tier2_action") continue;
         const toolPath = item.context.toolPath;
         const key = `${item.trigger}|${item.resolution.optionId}|${toolPath ?? ""}`;
         const label = item.options.find((option) => option.id === item.resolution?.optionId)?.label ?? item.resolution.optionId;

@@ -10,6 +10,7 @@
 import { repositoryName, type WriteCheckResult } from "../connectors/github-write-check";
 import type { NetSavingReport } from "../meter/net-saving";
 import type { StatsReport } from "../meter/stats";
+import { renderArguments } from "../broker/change-set";
 import type { ClientChoice } from "../broker/exposure";
 import { DATA_CLASSES, type DataClass } from "../contracts/policy";
 import type { ClientChoices } from "./client-choice";
@@ -43,6 +44,16 @@ export interface QueueItemView {
   readonly toolPath?: string;
   /** For a cross-check disagreement: the figures, with what the script said and what the server got. */
   readonly figures?: readonly { readonly name: string; readonly op: string; readonly rows: number; readonly declared: number; readonly recomputed: number; readonly agrees: boolean }[];
+  /**
+   * For a held change set: every write exactly as it will be sent (FR-11). This is the one
+   * place the page is given what a run wrote, because the owner cannot approve a call they
+   * have not read. The arguments are the broker's rendering of the stored text (FR-30).
+   */
+  readonly changeSet?: {
+    /** Sent back with an approval, so that what was read is what is approved. */
+    readonly hash: string;
+    readonly writes: readonly { readonly index: number; readonly path: string; readonly server: string; readonly tool: string; readonly tier: number; readonly arguments: string }[];
+  };
   readonly safeAction: string;
   readonly recommended: { readonly optionId: string; readonly rule: string };
   readonly options: readonly { readonly id: string; readonly label: string; readonly effect: string; readonly reversible: boolean; readonly needsReason: boolean }[];
@@ -60,6 +71,14 @@ export function queueItemView(item: EscalationItem): QueueItemView {
     ...(item.error === undefined ? {} : { errorCode: item.error.code }),
     ...(item.context.toolPath === undefined ? {} : { toolPath: item.context.toolPath }),
     ...(item.figures === undefined ? {} : { figures: item.figures.map((figure) => ({ name: figure.name, op: figure.op, rows: figure.rows, declared: figure.declared, recomputed: figure.recomputed, agrees: figure.agrees })) }),
+    ...(item.changeSet === undefined
+      ? {}
+      : {
+          changeSet: {
+            hash: item.changeSet.hash,
+            writes: item.changeSet.writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, arguments: renderArguments(write.argsJson) })),
+          },
+        }),
     safeAction: item.safeAction,
     recommended: item.recommended,
     options: item.options.map((option) => ({ id: option.id, label: option.label, effect: option.effect, reversible: option.reversible, needsReason: option.needsReason === true })),
@@ -213,8 +232,16 @@ export async function consoleResponse(request: Request, deps: ConsoleHttpDeps): 
       const sent = body as Record<string, unknown>;
       if (sent.action === "resolve" && deps.queue !== undefined) {
         // The owner's choice on a queue item. The queue checks the principal again and applies the choice.
-        const resolved = await deps.queue.resolve(deps.principal, field(sent, "id"), field(sent, "option"), field(sent, "reason", { required: false }) || undefined);
-        return json({ state: await deps.console.state(deps.principal), resolved: { id: resolved.id, status: resolved.status } });
+        // For a held change set the page also sends the hash of the set it showed (FR-30).
+        const resolved = await deps.queue.resolve(
+          deps.principal,
+          field(sent, "id"),
+          field(sent, "option"),
+          field(sent, "reason", { required: false }) || undefined,
+          field(sent, "hash", { required: false }) || undefined,
+        );
+        const result = resolved.changeSet?.result;
+        return json({ state: await deps.console.state(deps.principal), resolved: { id: resolved.id, status: resolved.status, ...(result === undefined ? {} : { changeSet: result }) } });
       }
       if (sent.action === "set_client_choice") {
         if (deps.clientChoices === undefined) return json({ error: "not_changed", message: "client choices are not set up" }, 409);
