@@ -3,6 +3,8 @@ import { auditLog, memoryAuditStore, type AuditLog } from "../src/audit/log";
 import { brokerHost, type BrokerDeps, type Upstream } from "../src/broker/broker";
 import { argumentsJson, CHANGE_SET_LIMITS, changeSetHash, changeSetProblems, DRY_RUN_NOTE, type PlannedWrite } from "../src/broker/change-set";
 import { memoryPolicyStore, pathOf, type PolicyStore } from "../src/broker/policy-store";
+import { memoryQuotaStore } from "../src/broker/quotas";
+import { quotaWriteLedger } from "../src/broker/write-ledger";
 import { runCodeTool, writesNotice } from "../src/code-tool/run";
 import type { PolicyRecord } from "../src/contracts/policy";
 import type { Executor } from "../src/executor";
@@ -29,7 +31,7 @@ function broker(options: Partial<BrokerDeps> = {}, records: readonly PolicyRecor
     upstreamCalls.push({ tool: called.tool, args });
     return { ok: called.tool, number: 41 };
   };
-  const host = brokerHost({ store: memoryPolicyStore(records), upstream, definitionFor: async () => DEFINITION, writes: "record", ...options });
+  const host = brokerHost({ store: memoryPolicyStore(records), upstream, definitionFor: async () => DEFINITION, writes: "record", ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => 0), ...options });
   return { host, upstreamCalls };
 }
 

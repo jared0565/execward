@@ -26,6 +26,7 @@ import { pathAllowed, urlAllowed } from "./allowlists";
 import { argumentsJson, CHANGE_SET_LIMITS, changeSetHash, changeSetProblems, dryRunAnswer, type PlannedWrite } from "./change-set";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
+import type { WriteLedger } from "./write-ledger";
 import { countCall, MAX_COUNT_BLOCK, memoryQuotaStore, returnCalls, type QuotaContext } from "./quotas";
 
 /** The pinned definition of one wrapped tool. Pinning and its hash are task 1.5.4. */
@@ -118,6 +119,8 @@ export interface CommittedWrite {
   readonly index: number;
   readonly path: string;
   readonly resultBytes: number;
+  /** True when an earlier run had already made this exact write, so this run did not send it (FR-15). */
+  readonly alreadyMade?: true;
 }
 
 export type CommitOutcome =
@@ -167,6 +170,12 @@ export interface BrokerDeps {
    * Production does not pass "record" yet: that is task 3.1.3.
    */
   readonly writes?: "refuse" | "record";
+  /**
+   * The record of writes already sent, for this run's project (FR-15, task 3.1.7).
+   * Without it no change set is committed: a write that could be repeated by a
+   * second run is not sent at all.
+   */
+  readonly ledger?: WriteLedger;
 }
 
 /** Builds the broker for one run. Never shared between runs. */
@@ -384,6 +393,9 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       if (ended) return dropped(ended.code, "the run was ended by a refusal");
       if (taken) return dropped("policy_denied", "it was already committed or dropped");
       taken = true;
+      // FR-15: with no record of what was already sent, a second run would repeat every write.
+      const ledger = deps.ledger;
+      if (!ledger) return dropped("policy_denied", "no record of earlier writes is kept, so a write could be repeated");
       const writes = [...planned];
 
       // Each tool's record and definition as they stand now, not as they stood when the call was recorded.
@@ -414,8 +426,9 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
 
       const done: CommittedWrite[] = [];
       for (const write of writes) {
-        const stopped = (error: ExecWardError): CommitOutcome =>
-          done.length === 0 && error.code !== "upstream_error" ? { status: "dropped", error } : { status: "stopped", hash, done, failedAt: write.index, error };
+        // Nothing made by this run and nothing sent that might have been: that is a set dropped whole.
+        const stopped = (error: ExecWardError, sent = false): CommitOutcome =>
+          !sent && done.every((made) => made.alreadyMade) ? { status: "dropped", error } : { status: "stopped", hash, done, failedAt: write.index, error };
         // FR-17: a switch thrown while the set is being committed stops it before the next write.
         if (deps.control) {
           let off: ExecWardError | undefined;
@@ -428,6 +441,24 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         }
         const record = current.get(write.path);
         if (record === undefined) return stopped({ code: "policy_denied", message: `write ${write.index} of ${writes.length} was not made: its tool has no policy record` });
+        // FR-15: has this exact write been sent before, by this project, in the last day?
+        let state: Awaited<ReturnType<WriteLedger["begin"]>>;
+        try {
+          state = await ledger.begin(write);
+        } catch {
+          return stopped({ code: "policy_denied", message: `write ${write.index} of ${writes.length} was not made: the record of earlier writes is unavailable` });
+        }
+        if (state === "made") {
+          // An earlier run made it. It is not made twice, and the rest of the set carries on.
+          done.push({ index: write.index, path: write.path, resultBytes: 0, alreadyMade: true });
+          continue;
+        }
+        if (state === "unknown") {
+          return stopped({
+            code: "upstream_error",
+            message: `write ${write.index} of ${writes.length}, to "${write.path}", was not sent: an earlier run sent this same write and got no answer, so it may already have been made. It is not sent again for a day. Read the current state before deciding what to write`,
+          });
+        }
         let result: unknown;
         try {
           // Exactly the text that was checked and hashed, and nothing the script can still reach.
@@ -435,8 +466,10 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         } catch {
           // The upstream's own words are untrusted and are not passed on. Whether the write was
           // made is not known: a call can fail after the other side has acted on it.
-          return stopped({ code: "upstream_error", message: `write ${write.index} of ${writes.length}, to "${write.path}", failed; it may or may not have been made, and no later write was sent` });
+          return stopped({ code: "upstream_error", message: `write ${write.index} of ${writes.length}, to "${write.path}", failed; it may or may not have been made, and no later write was sent` }, true);
         }
+        // If this mark cannot be kept, a later run finds the write sent and unanswered, and does not repeat it.
+        await ledger.made(write).catch(() => undefined);
         let resultBytes: number;
         try {
           resultBytes = new TextEncoder().encode(JSON.stringify(result) ?? "").length;

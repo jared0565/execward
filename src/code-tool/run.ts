@@ -42,6 +42,11 @@ export type RunHost = SandboxHost & {
   commitWrites?(): Promise<CommitOutcome>;
 };
 
+/** What a model is told when some of its writes had been made by an earlier run (FR-15). */
+export function repeatsNotice(repeats: number): string {
+  return `${repeats} of this script's writes had already been made by an earlier run in the last day, with the same tool and the same arguments. ${repeats === 1 ? "It was" : "They were"} not made again. The report lists which.`;
+}
+
 /** What a model is told when its script's writes were made. Fixed words and counts. */
 export function writesNotice(made: number): string {
   return `This script asked for ${made} ${made === 1 ? "write" : "writes"}. ${made === 1 ? "It was" : "They were"} recorded while the script ran and made after it ended, in order. Inside the script each write returned a placeholder, not the tool's result, so the script's own result cannot hold what a write returned.`;
@@ -347,12 +352,13 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
   let crossChecks: RunReport["crossChecks"];
   // Writes that were made, in order (FR-42). Empty until a change set is committed.
   const sideEffects: { tool: string; summary: string }[] = [];
+  let writesMade = 0;
   const report =(errors: readonly ExecWardError[], assertionFailed = false): RunReport => ({
     runId,
     scriptHash,
     callsByTool: shownCalls(),
     recordsRead,
-    recordsWritten: sideEffects.length,
+    recordsWritten: writesMade,
     // The error that ended the run, then any failed calls the script survived.
     errors: [...errors, ...callErrors(journal, shownPath)],
     retries: deps.attempts?.retries() ?? 0,
@@ -728,7 +734,11 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
           ? await host.commitWrites()
           : { status: "dropped", error: { code: "policy_denied", message: "the change set was dropped and nothing was written: the audit log is unavailable" } };
         if (outcome.status === "committed" || outcome.status === "stopped") {
-          for (const write of outcome.done) sideEffects.push({ tool: write.path, summary: `write ${write.index} of ${planned.length}, made` });
+          for (const write of outcome.done) {
+            // FR-15: a write an earlier run had already made is listed, and is not counted as written by this run.
+            sideEffects.push({ tool: write.path, summary: write.alreadyMade ? `write ${write.index} of ${planned.length}, already made by an earlier run and not repeated` : `write ${write.index} of ${planned.length}, made` });
+            if (!write.alreadyMade) writesMade += 1;
+          }
         }
         changeSet = {
           planned: planned.length,
@@ -737,7 +747,8 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
           ...(outcome.status === "stopped" ? { failedAt: outcome.failedAt } : {}),
         };
         if (outcome.status === "committed") {
-          output = { ...output, report: { ...report([]), verification }, notices: [writesNotice(outcome.done.length)] };
+          const repeats = outcome.done.length - writesMade;
+          output = { ...output, report: { ...report([]), verification }, notices: [writesNotice(writesMade), ...(repeats > 0 ? [repeatsNotice(repeats)] : [])] };
         } else if (outcome.status === "dropped" || outcome.status === "stopped") {
           // The script's result is not handed over: it was written as if the writes would be made.
           verification = "failed";
