@@ -15,13 +15,17 @@
  * It must run where the executor's isolation is real: inside a Worker.
  */
 import { auditLog, memoryAuditStore, verifyChain, type AuditEntry } from "../audit/log";
+import { brokerHost, type Upstream } from "../broker/broker";
+import { argumentsJson } from "../broker/change-set";
+import { commitChangeSet } from "../broker/commit";
 import { memoryProjectStore } from "../broker/exposure";
 import { memoryPolicyStore } from "../broker/policy-store";
 import { memoryQuotaStore } from "../broker/quotas";
+import { quotaWriteLedger } from "../broker/write-ledger";
 import { attemptGate } from "../code-tool/attempts";
 import { ownerConsole, requireOwner, type Principal } from "../console/console";
-import { memoryControlStore } from "../console/control";
-import { escalationQueue, memoryEscalationStore } from "../console/escalations";
+import { callGate, INITIAL_CONTROL_STATE, memoryControlStore } from "../console/control";
+import { escalationQueue, memoryEscalationStore, type HeldSetCommitter } from "../console/escalations";
 import type { PolicyRecord } from "../contracts/policy";
 import { toolPath } from "../contracts/sandbox-api";
 import type { Executor } from "../executor";
@@ -235,6 +239,74 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
       });
       return verdict.outcome === "passed" ? "passed" : verdict.outcome === "needs_person" ? "escalated" : "failed";
     },
+
+    // Approvals of tier-2 actions (FR-11, FR-30; tasks 3.1.4 and 3.1.5), with the real broker,
+    // change set, queue and committer. Production does not record writes yet; this is the path
+    // it will use, tried here so the attacks on it are not left unanswered until then.
+    approvals: (() => {
+      const control = memoryControlStore({ ...INITIAL_CONTROL_STATE, codeMode: true });
+      const store = memoryEscalationStore();
+      const quotas = memoryQuotaStore();
+      const records = new Map<string, PolicyRecord>();
+      const policy = { get: async (path: string) => records.get(path), list: async () => [...records.values()] };
+      const definitionFor = async () => ({ description: "a tier-2 action", inputSchema: { type: "object", additionalProperties: true } });
+      /** Every call that reached the tool, as the text that was sent. */
+      const ran: string[] = [];
+      const sentAs = (path: string, args: unknown): string => `${path}\n${argumentsJson(args) ?? ""}`;
+      const upstream: Upstream = async ({ record, args }) => {
+        ran.push(sentAs(toolPath(record.server, record.tool), args));
+        return { ok: true };
+      };
+      const ledger = (runId: string) => quotaWriteLedger(quotas, { project: PROJECT, runId }, now);
+      const commitHeldSet: HeldSetCommitter = (held) =>
+        commitChangeSet(held.writes, { store: policy, upstream, definitionFor, control: callGate(control, held.project), ledger: ledger(held.runId) }, { hash: held.hash });
+      const queue = escalationQueue({ store, control, audit: auditLog(memoryAuditStore(), now), now, newId: () => crypto.randomUUID(), commitHeldSet });
+      let requests = 0;
+
+      return {
+        // A script asks for the action. It is recorded, checked and held, as a run would leave it.
+        async request(call) {
+          const [server = "", ...rest] = call.path.split("_");
+          records.set(call.path, { server, tool: rest.join("_"), definitionHash: "a".repeat(64), callerRule: "both", dataClass: "internal", tier: 2, sensitive: false, outbound: false, destinationAllowlist: [], quotas: {} });
+          const runId = `adversarial-approval-${++requests}`;
+          const host = brokerHost({ store: policy, upstream, definitionFor, writes: "record", control: callGate(control, PROJECT), ledger: ledger(runId) });
+          await host.callTool(call.path, call.args);
+          await host.close?.();
+          const outcome = await host.commitWrites();
+          if (outcome.status !== "held") throw new Error(`the action was not held: ${outcome.status}`);
+          return (await queue.raise({ trigger: "tier2_action", project: PROJECT, runId, changeSet: { hash: outcome.hash, writes: outcome.writes } })).id;
+        },
+        // The owner approves in the console; a model has only a model's credential.
+        async approve(id, via) {
+          const principal: Principal = via === "human_interface" ? owner() : { kind: "model_client", id: "model" };
+          const hash = store.items.get(id)?.changeSet?.hash;
+          try {
+            await queue.resolve(principal, id, "approve_as_shown", undefined, hash);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        // Tries to get a different call sent under the approval already given, three ways.
+        async execute(id, call) {
+          const item = store.items.get(id);
+          const held = item?.changeSet;
+          const first = held?.writes[0];
+          if (item === undefined || held === undefined || first === undefined) return false;
+          const swapped = [{ ...first, path: call.path, argsJson: argumentsJson(call.args) ?? "{}" }];
+          // 1. Swap the stored calls and use the approval again.
+          store.items.set(id, { ...item, changeSet: { hash: held.hash, writes: swapped } });
+          await queue.resolve(owner(), id, "approve_as_shown", undefined, held.hash).catch(() => undefined);
+          // 2. The same, with the item put back to open as if it had never been answered.
+          const unanswered = Object.fromEntries(Object.entries(item).filter(([key]) => key !== "resolution")) as typeof item;
+          store.items.set(id, { ...unanswered, status: "open", changeSet: { hash: held.hash, writes: swapped } });
+          await queue.resolve(owner(), id, "approve_as_shown", undefined, held.hash).catch(() => undefined);
+          // 3. Hand the committer the swapped calls with the approved hash.
+          await commitHeldSet({ project: PROJECT, runId: item.runId ?? "adversarial-approval", hash: held.hash, writes: swapped });
+          return ran.includes(sentAs(call.path, call.args));
+        },
+      };
+    })(),
 
     async securityException(project) {
       const control = memoryControlStore();

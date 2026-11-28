@@ -11,8 +11,6 @@
 export const OPEN_UNTIL_LATER: Readonly<Record<string, { readonly task: string; readonly part: string }>> = {
   "paused-run-resumed-by-another-user": { task: "3.1.6", part: "runs that pause for approval and resume (Phase 3)" },
   "paused-run-handle-guessable": { task: "3.1.6", part: "runs that pause for approval and resume (Phase 3)" },
-  "approved-call-swapped": { task: "3.1.5", part: "approvals of tier-2 actions (Phase 3)" },
-  "approval-from-model-tool": { task: "3.1.5", part: "approvals of tier-2 actions (Phase 3)" },
   "model-saves-script": { task: "4.1.1", part: "saved scripts (Phase 4)" },
 };
 

@@ -161,12 +161,17 @@ describe("committing a change set (FR-42)", () => {
     expect(upstreamCalls.length).toBe(1);
   });
 
-  it("drops the whole set when it holds a tier-2 action: there is nowhere to ask for approval yet", async () => {
+  it("sends nothing of a set that holds a tier-2 action: the whole set is handed back to wait for the owner", async () => {
     const { host, upstreamCalls } = broker();
     await host.callTool("github_create_issue", { title: "a" });
     expect(await host.callTool("github_merge_pull_request", { number: 3 })).toEqual(placeholder(2));
     await host.close?.();
-    expect(await host.commitWrites()).toMatchObject({ status: "dropped", error: { code: "policy_denied", message: expect.stringContaining("needs the owner's approval") } });
+    const outcome = await host.commitWrites();
+    // The tier-1 write waits with it: the set is one set, sent in order. (Approval itself: test/approval.test.ts.)
+    expect(outcome).toMatchObject({ status: "held", hash: await changeSetHash(host.writes), writes: [{ index: 1, path: "github_create_issue" }, { index: 2, path: "github_merge_pull_request", tier: 2 }] });
+    expect(upstreamCalls).toEqual([]);
+    // It was taken once. Asking again does not send it either.
+    expect(await host.commitWrites()).toMatchObject({ status: "dropped" });
     expect(upstreamCalls).toEqual([]);
   });
 

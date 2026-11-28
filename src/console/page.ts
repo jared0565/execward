@@ -57,6 +57,10 @@ ul { padding-left: 1.2rem; margin: .5rem 0; }
 .item label { max-width: 28rem; margin: .75rem 0; }
 .option { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: .25rem .75rem; align-items: center; margin: .5rem 0; }
 .option button { width: 100%; text-align: left; }
+.calls { padding-left: 1.4rem; margin: .75rem 0; }
+.calls li { margin: .75rem 0; }
+.calls code { display: block; font: 600 .9375rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+pre { font: .875rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); margin: .4rem 0 0; padding: .6rem .75rem; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; border-bottom: 1px solid var(--line); }
@@ -128,6 +132,17 @@ const showQueue = (body) => {
     card.append(el("p", "Raised " + when(item.createdAt) + (item.expiresAt ? ". Closes by itself " + when(item.expiresAt) : "") + (item.toolPath ? ". Tool: " + item.toolPath : "") + (item.errorCode ? ". Code: " + item.errorCode : "") + "."));
     card.append(el("p", "Already done to keep things safe: " + item.safeAction));
     for (const figure of item.figures || []) card.append(el("p", "Figure " + figure.name + ", the " + figure.op + " of " + figure.rows + " numbers: the script said " + figure.declared + " and the server got " + figure.recomputed + (figure.agrees ? ". They agree." : ". They differ.")));
+    if (item.changeSet) {
+      const writes = item.changeSet.writes;
+      card.append(el("p", "This run asks to make " + writes.length + (writes.length === 1 ? " write" : " writes") + ", in this order. Nothing has been sent. Each call is shown exactly as it will be sent. A character that cannot be seen is written out as its code."));
+      const calls = el("ol", undefined, "calls");
+      for (const write of writes) {
+        const line = el("li");
+        line.append(el("code", write.path), el("span", (write.tier === 2 ? "Needs your approval." : "Would run without asking you, if it were alone.") + " Server: " + write.server + ". Tool: " + write.tool + ".", "note"), el("pre", write.arguments));
+        calls.append(line);
+      }
+      card.append(calls);
+    }
     if (item.acknowledgedAt) card.append(el("p", "You chose to keep it this way on " + when(item.acknowledgedAt) + ". It stays here until you choose something that closes it."));
     const reason = el("input"); reason.maxLength = 200;
     const reasonLabel = el("label", "Reason (needed for some choices)"); reasonLabel.append(reason);
@@ -135,7 +150,7 @@ const showQueue = (body) => {
     for (const option of item.options) {
       const button = el("button", option.label + (option.id === item.recommended.optionId ? " (recommended)" : ""));
       button.title = option.effect;
-      button.onclick = async () => { await act({ action: "resolve", id: item.id, option: option.id, reason: reason.value.trim() }, "Recorded: " + option.label); loadQueue(); };
+      button.onclick = async () => { await resolve(item, option, reason.value.trim()); loadQueue(); };
       const line = el("div", undefined, "option");
       line.append(button, el("span", option.effect + (option.reversible ? "" : " Cannot be undone.") + (option.needsReason ? " Needs a reason." : ""), "note"));
       card.append(line);
@@ -191,6 +206,31 @@ const act = async (body, done) => {
     const response = await fetch("/console/action", { method: "POST", signal: AbortSignal.timeout(ACTION_TIMEOUT_MS), headers: { "content-type": "application/json", "x-execward-console": "1" }, body: JSON.stringify(body) });
     if (await reply(response)) say(done);
   } catch { say("The console did not answer. Nothing is known to have changed; reload to see the current state.", true); }
+  finally { busy(false); }
+};
+// What became of a change set the owner approved, in words.
+const sentAs = (sent) => {
+  const made = sent.made + (sent.made === 1 ? " write was made" : " writes were made");
+  const earlier = sent.alreadyMade > 0 ? " " + sent.alreadyMade + " had been made by an earlier run and " + (sent.alreadyMade === 1 ? "was" : "were") + " not repeated." : "";
+  if (sent.status === "committed") return { text: "Approved and sent. " + made + "." + earlier };
+  if (sent.status === "stopped") return { text: "Approved, but sending stopped at write " + sent.failedAt + ". " + made + " before it." + earlier + " That write may or may not have been made, and none after it was sent. Check where it was going before asking for it again.", bad: true };
+  return { text: "Approved, but nothing was written: a check failed when the change set was read again" + (sent.errorCode ? " (" + sent.errorCode + ")" : "") + ". The audit log has the detail.", bad: true };
+};
+// The owner's choice on a queue item. For a change set the page sends back the hash of the set it showed.
+const resolve = async (item, option, reason) => {
+  const body = { action: "resolve", id: item.id, option: option.id, reason };
+  if (!item.changeSet) { await act(body, "Recorded: " + option.label); return; }
+  body.hash = item.changeSet.hash;
+  say("Working..."); busy(true);
+  try {
+    const response = await fetch("/console/action", { method: "POST", signal: AbortSignal.timeout(ACTION_TIMEOUT_MS), headers: { "content-type": "application/json", "x-execward-console": "1" }, body: JSON.stringify(body) });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) { say(answer.message || "That did not work.", true); return; }
+    show(answer.state);
+    const sent = answer.resolved && answer.resolved.changeSet;
+    if (!sent) { say("Recorded: " + option.label); return; }
+    const told = sentAs(sent); say(told.text, told.bad);
+  } catch { say("The console did not answer. Whether anything was sent is not known. Reload, and read the audit log before approving anything again.", true); }
   finally { busy(false); }
 };
 const val = (id) => $(id).value.trim();

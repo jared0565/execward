@@ -94,6 +94,58 @@ export function changeSetBytes(writes: readonly PlannedWrite[]): number {
   return writes.reduce((sum, write) => sum + encoder.encode(write.argsJson).length, 0);
 }
 
+/**
+ * A set with a tier-2 write in it is not sent until the owner has approved it
+ * (FR-11, task 3.1.4). The whole set waits, tier-1 writes included: it is one
+ * set, sent in order.
+ */
+export function needsApproval(writes: readonly PlannedWrite[]): boolean {
+  return writes.some((write) => write.tier === 2);
+}
+
+/**
+ * Characters that change how text looks without showing themselves: controls,
+ * marks that reverse the reading direction, zero-width characters, line and
+ * paragraph separators, and the invisible tag block. In a rendering the owner
+ * approves from, each is written out as its code.
+ */
+function hidden(code: number): boolean {
+  return (
+    (code < 0x20 && code !== 0x0a) ||
+    (code >= 0x7f && code <= 0x9f) ||
+    code === 0xad ||
+    code === 0x61c ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x2028 && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x206f) ||
+    code === 0xfeff ||
+    (code >= 0xfff9 && code <= 0xfffb) ||
+    (code >= 0xe0000 && code <= 0xe007f)
+  );
+}
+
+/**
+ * The broker's rendering of one write's arguments, for the owner to read before
+ * approving (FR-11, FR-30). Made from the stored text that will be sent, never
+ * from anything the model said about it. Set out over lines, with every hidden
+ * character written as its code so that what is read is what is sent.
+ */
+export function renderArguments(argsJson: string): string {
+  let pretty: string;
+  try {
+    pretty = JSON.stringify(JSON.parse(argsJson) as unknown, null, 2);
+  } catch {
+    // Not JSON: shown as it is stored. It could not be sent in any case.
+    pretty = argsJson;
+  }
+  let out = "";
+  for (const character of pretty) {
+    const code = character.codePointAt(0) ?? 0;
+    out += hidden(code) ? `\\u{${code.toString(16)}}` : character;
+  }
+  return out;
+}
+
 /** Why a change set may not be committed. The code is the error the run ends with. */
 export interface ChangeSetProblem {
   readonly code: Extract<ErrorCode, "policy_denied" | "quota_exceeded" | "definition_changed">;
@@ -106,7 +158,8 @@ export interface ChangeSetProblem {
  * before anything is sent. `current` is each tool's policy record as it stands
  * now, which may not be what it was when the call was recorded.
  *
- * An empty answer means the set may be committed as it is.
+ * An empty answer means the set may be committed as it is, once the owner has
+ * approved it if it needs that (`needsApproval`).
  */
 export function changeSetProblems(writes: readonly PlannedWrite[], current: ReadonlyMap<string, PolicyRecord | undefined>): ChangeSetProblem[] {
   const problems: ChangeSetProblem[] = [];
@@ -129,8 +182,6 @@ export function changeSetProblems(writes: readonly PlannedWrite[], current: Read
     } else if (record.tier !== write.tier || !scriptMayCall(record)) {
       problems.push({ code: "policy_denied", message: `the policy for "${write.path}" changed after the write was recorded` });
     }
-    // A tier-2 action needs the owner's approval, and there is nowhere to ask for it yet (task 3.1.4).
-    if (write.tier === 2) problems.push({ code: "policy_denied", message: `"${write.path}" needs the owner's approval, which cannot be asked for yet` });
     // The same call twice is far more often a loop that went wrong than something meant.
     const key = `${write.path}\n${write.argsJson}`;
     if (seen.has(key)) problems.push({ code: "policy_denied", message: `the change set makes the same call to "${write.path}" twice` });

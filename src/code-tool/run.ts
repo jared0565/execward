@@ -127,6 +127,19 @@ export interface CodeToolDeps {
     readonly figures: readonly CheckedFigure[];
   }) => Promise<string>;
   /**
+   * Told when a script's writes need the owner's approval before any is sent
+   * (FR-11, task 3.1.4). It puts the checked set in the owner's queue and returns
+   * the item's ID. Left out, or failing, the set is dropped and nothing is written.
+   */
+  readonly onWritesHeld?: (held: {
+    readonly runId: string;
+    readonly project: string;
+    readonly report: RunReport;
+    /** The hash of the set as it was checked. The owner's approval is bound to it (FR-30). */
+    readonly hash: string;
+    readonly writes: readonly PlannedWrite[];
+  }) => Promise<string>;
+  /**
    * The independent reviewer (FR-48). Asked only about a result that passed every
    * fixed check and came with criteria. Left out, a released result is `unreviewed`.
    */
@@ -150,6 +163,11 @@ export const UNKNOWN_PROJECT: ExecWardError = {
 
 export const HELD_NOTICE =
   "A critical figure in this result did not match an independent recomputation, so the result is held for the owner to review. Do not run the script again to get round this; tell the user the result is waiting for the owner.";
+
+/** What a model is told when its script's writes wait for the owner. Fixed words and a count. */
+export function writesHeldNotice(planned: number): string {
+  return `This script asked for ${planned} ${planned === 1 ? "write" : "writes"}, and at least one needs the owner's approval. Nothing has been written. The whole set is waiting in the owner's console, where the owner will read each call and approve or reject it. Do not run the script again to get round this; tell the user the writes are waiting for the owner.`;
+}
 
 /** What is returned in place of content that was withheld (FR-36). */
 export function maskNotice(read: DataClass, allowed: DataClass): { masked: true; notice: string } {
@@ -740,13 +758,33 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
             if (!write.alreadyMade) writesMade += 1;
           }
         }
+        // FR-11: a set with a tier-2 write goes to the owner. With nowhere to ask, it is dropped.
+        let heldAs: string | undefined;
+        if (outcome.status === "held") {
+          try {
+            heldAs = await deps.onWritesHeld?.({ runId, project: input.data.project, report: report([]), hash: outcome.hash, writes: outcome.writes });
+          } catch {
+            heldAs = undefined;
+          }
+          if (typeof heldAs !== "string" || heldAs === "") heldAs = undefined;
+        }
         changeSet = {
           planned: planned.length,
-          outcome: outcome.status,
+          outcome: outcome.status === "held" && heldAs === undefined ? "dropped" : outcome.status,
           ...(outcome.status === "committed" || outcome.status === "stopped" ? { hash: outcome.hash, done: outcome.done } : {}),
           ...(outcome.status === "stopped" ? { failedAt: outcome.failedAt } : {}),
+          ...(outcome.status === "held" ? { hash: outcome.hash, ...(heldAs === undefined ? { reason: "approval could not be asked for" } : { escalation: heldAs }) } : {}),
         };
-        if (outcome.status === "committed") {
+        if (outcome.status === "held") {
+          if (heldAs !== undefined) {
+            // The script's result is not handed over: it was written as if the writes had been made.
+            output = { status: "paused", escalation_id: heldAs, report: report([]), notices: [writesHeldNotice(planned.length)] };
+          } else {
+            const error: ExecWardError = { code: "policy_denied", message: "the change set was dropped and nothing was written: it needs the owner's approval, which cannot be asked for here" };
+            verification = "failed";
+            output = { status: "error", error, ...hygiene, report: report([error]) };
+          }
+        } else if (outcome.status === "committed") {
           const repeats = outcome.done.length - writesMade;
           output = { ...output, report: { ...report([]), verification }, notices: [writesNotice(writesMade), ...(repeats > 0 ? [repeatsNotice(repeats)] : [])] };
         } else if (outcome.status === "dropped" || outcome.status === "stopped") {

@@ -46,7 +46,8 @@ describe("the console page's layout (the design pass of 2026-11-25)", () => {
 
   it("does not let a request be sent twice: buttons are off while one is on its way", () => {
     expect(page).toContain("busy(true)");
-    expect(page.match(/finally \{ busy\(false\); \}/g)).toHaveLength(2);
+    // Three places send an action: the switches, the GitHub write check, and the choice on a change set.
+    expect(page.match(/finally \{ busy\(false\); \}/g)).toHaveLength(3);
   });
 
   // aramid review finding on src/console/page.ts, 2026-11-26: every button was switched off while any
@@ -58,9 +59,9 @@ describe("the console page's layout (the design pass of 2026-11-25)", () => {
     expect(body).toContain('<button class="stop" id="kill">');
     // Nothing else on the page switches a button off.
     expect(script.match(/\.disabled\s*=/g)).toHaveLength(1);
-    // Both places that send an action give up after a set time, so the other buttons come back too.
+    // Every place that sends an action gives up after a set time, so the other buttons come back too.
     const sends = script.match(/fetch\("\/console\/action", \{[^\n]*/g) ?? [];
-    expect(sends).toHaveLength(2);
+    expect(sends).toHaveLength(3);
     for (const send of sends) expect(send).toContain("signal: AbortSignal.timeout(ACTION_TIMEOUT_MS)");
     expect(script).toMatch(/const ACTION_TIMEOUT_MS = \d+;/);
   });

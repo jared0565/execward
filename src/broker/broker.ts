@@ -23,7 +23,8 @@ import { CALL_LIMITS, CIRCUIT_BREAKER } from "../limits";
 import type { SandboxHost } from "../executor";
 import { DefinitionChangedError } from "../registry/definition";
 import { pathAllowed, urlAllowed } from "./allowlists";
-import { argumentsJson, CHANGE_SET_LIMITS, changeSetHash, changeSetProblems, dryRunAnswer, type PlannedWrite } from "./change-set";
+import { argumentsJson, CHANGE_SET_LIMITS, dryRunAnswer, type PlannedWrite } from "./change-set";
+import { commitChangeSet, type CommitOutcome } from "./commit";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
 import type { WriteLedger } from "./write-ledger";
@@ -114,27 +115,7 @@ export interface BrokerHost extends SandboxHost {
   commitWrites(): Promise<CommitOutcome>;
 }
 
-/** One write that was sent and accepted. Nothing of the tool's answer is kept but its size. */
-export interface CommittedWrite {
-  readonly index: number;
-  readonly path: string;
-  readonly resultBytes: number;
-  /** True when an earlier run had already made this exact write, so this run did not send it (FR-15). */
-  readonly alreadyMade?: true;
-}
-
-export type CommitOutcome =
-  /** The script asked for no writes. */
-  | { readonly status: "nothing" }
-  /** Every write was sent and accepted, in order. */
-  | { readonly status: "committed"; readonly hash: string; readonly done: readonly CommittedWrite[] }
-  /** A check failed before anything was sent. Nothing was written. */
-  | { readonly status: "dropped"; readonly error: ExecWardError }
-  /**
-   * Sending stopped at write `failedAt`. Those in `done` were made and stand; that
-   * one may or may not have been made; none after it was sent.
-   */
-  | { readonly status: "stopped"; readonly hash: string; readonly done: readonly CommittedWrite[]; readonly failedAt: number; readonly error: ExecWardError };
+export type { CommitOutcome, CommittedWrite } from "./commit";
 
 export interface BrokerDeps {
   readonly store: PolicyStore;
@@ -393,92 +374,15 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       if (ended) return dropped(ended.code, "the run was ended by a refusal");
       if (taken) return dropped("policy_denied", "it was already committed or dropped");
       taken = true;
-      // FR-15: with no record of what was already sent, a second run would repeat every write.
-      const ledger = deps.ledger;
-      if (!ledger) return dropped("policy_denied", "no record of earlier writes is kept, so a write could be repeated");
-      const writes = [...planned];
-
-      // Each tool's record and definition as they stand now, not as they stood when the call was recorded.
-      const current = new Map<string, PolicyRecord | undefined>();
-      try {
-        for (const path of new Set(writes.map((write) => write.path))) current.set(path, await deps.store.get(path));
-      } catch {
-        return dropped("policy_denied", "the policy table is unavailable");
-      }
-      const problems = changeSetProblems(writes, current);
-      const first = problems[0];
-      if (first) return dropped(first.code, problems.slice(0, 3).map((problem) => problem.message).join("; "));
-      for (const [path, record] of current) {
-        if (record === undefined) return dropped("policy_denied", `"${path}" no longer has a policy record`);
-        try {
-          if ((await deps.definitionFor(record)) === undefined) return dropped("policy_denied", `"${path}" has no definition`);
-        } catch (cause) {
-          if (cause instanceof DefinitionChangedError) return dropped("definition_changed", `the definition of "${path}" no longer matches its pin`);
-          return dropped("policy_denied", `the definition of "${path}" is unavailable`);
-        }
-      }
-      let hash: string;
-      try {
-        hash = await changeSetHash(writes);
-      } catch {
-        return dropped("policy_denied", "the change set could not be hashed");
-      }
-
-      const done: CommittedWrite[] = [];
-      for (const write of writes) {
-        // Nothing made by this run and nothing sent that might have been: that is a set dropped whole.
-        const stopped = (error: ExecWardError, sent = false): CommitOutcome =>
-          !sent && done.every((made) => made.alreadyMade) ? { status: "dropped", error } : { status: "stopped", hash, done, failedAt: write.index, error };
-        // FR-17: a switch thrown while the set is being committed stops it before the next write.
-        if (deps.control) {
-          let off: ExecWardError | undefined;
-          try {
-            off = await deps.control(write.path);
-          } catch {
-            off = { code: "code_mode_off", message: "the control state is unavailable, so nothing more is written" };
-          }
-          if (off) return stopped({ code: off.code === "code_mode_off" ? "code_mode_off" : "policy_denied", message: `write ${write.index} of ${writes.length} was not made: ${off.message}` });
-        }
-        const record = current.get(write.path);
-        if (record === undefined) return stopped({ code: "policy_denied", message: `write ${write.index} of ${writes.length} was not made: its tool has no policy record` });
-        // FR-15: has this exact write been sent before, by this project, in the last day?
-        let state: Awaited<ReturnType<WriteLedger["begin"]>>;
-        try {
-          state = await ledger.begin(write);
-        } catch {
-          return stopped({ code: "policy_denied", message: `write ${write.index} of ${writes.length} was not made: the record of earlier writes is unavailable` });
-        }
-        if (state === "made") {
-          // An earlier run made it. It is not made twice, and the rest of the set carries on.
-          done.push({ index: write.index, path: write.path, resultBytes: 0, alreadyMade: true });
-          continue;
-        }
-        if (state === "unknown") {
-          return stopped({
-            code: "upstream_error",
-            message: `write ${write.index} of ${writes.length}, to "${write.path}", was not sent: an earlier run sent this same write and got no answer, so it may already have been made. It is not sent again for a day. Read the current state before deciding what to write`,
-          });
-        }
-        let result: unknown;
-        try {
-          // Exactly the text that was checked and hashed, and nothing the script can still reach.
-          result = await deps.upstream({ record, args: JSON.parse(write.argsJson) as unknown });
-        } catch {
-          // The upstream's own words are untrusted and are not passed on. Whether the write was
-          // made is not known: a call can fail after the other side has acted on it.
-          return stopped({ code: "upstream_error", message: `write ${write.index} of ${writes.length}, to "${write.path}", failed; it may or may not have been made, and no later write was sent` }, true);
-        }
-        // If this mark cannot be kept, a later run finds the write sent and unanswered, and does not repeat it.
-        await ledger.made(write).catch(() => undefined);
-        let resultBytes: number;
-        try {
-          resultBytes = new TextEncoder().encode(JSON.stringify(result) ?? "").length;
-        } catch {
-          resultBytes = 0;
-        }
-        done.push({ index: write.index, path: write.path, resultBytes });
-      }
-      return { status: "committed", hash, done };
+      // The checks and the sending are the same whoever asks: see src/broker/commit.ts. A set with a
+      // tier-2 write comes back `held`, checked and unsent, for the owner to approve (FR-11).
+      return commitChangeSet([...planned], {
+        store: deps.store,
+        upstream: deps.upstream,
+        definitionFor: deps.definitionFor,
+        ...(deps.control ? { control: deps.control } : {}),
+        ...(deps.ledger ? { ledger: deps.ledger } : {}),
+      });
     },
 
     async callTool(path, args) {
