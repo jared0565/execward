@@ -92,9 +92,14 @@ export function d1StatsStore(db: StateDatabase): StatsStore {
   };
 }
 
-/** Removes counters whose window has ended. Run on a schedule; nothing depends on it for correctness. */
+/** Removes counters whose window has ended, and slots past their time. Run on a schedule; nothing depends on it for correctness. */
 export async function sweepQuotaCounters(db: StateDatabase, now: number): Promise<void> {
   await db.prepare("DELETE FROM quota_counters WHERE expires_at <= ?1").bind(now).run();
+  // Slots past their time too. `acquire` clears them only for the key it is asked about, and
+  // the write ledger's keys are one per write and mostly never asked about again, so without
+  // this its rows would stay for good (review of task 3.1.3, finding F8, 2026-11-29). A slot
+  // past its time already counts for nothing, so removing it changes no answer.
+  await db.prepare("DELETE FROM quota_slots WHERE expires_at <= ?1").bind(now).run();
 }
 
 function parseControlState(json: string, version: number): ControlState {

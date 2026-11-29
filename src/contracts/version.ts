@@ -2,7 +2,7 @@
  * Version of the five interface contracts (task 0.1.4). Bump the major number for
  * any change that could break a client, a script or a stored policy record.
  */
-export const CONTRACT_VERSION = "1.9.0";
+export const CONTRACT_VERSION = "1.10.0";
 
 /**
  * 1.1.0 (task 1.2.3): the Sandbox API names the language built-ins a script
@@ -37,4 +37,9 @@ export const CONTRACT_VERSION = "1.9.0";
  * 1.9.0 (task 3.2.1): a policy record may carry `writesCode`. Optional, so every
  * stored 1.8.0 record is still valid. A write from a tool whose record does not
  * say is not sent; no stored record is for a tool that writes.
+ *
+ * 1.10.0 (task 3.1.3): a policy record may carry `compensation`, the words for how
+ * a write is undone. Optional, so every stored 1.9.0 record is still valid. A write
+ * from a tool whose record has none is not sent; no stored record is for a tool
+ * that writes.
  */

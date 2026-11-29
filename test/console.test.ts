@@ -218,6 +218,8 @@ describe("what the switches do to a run (FR-16, FR-17, FR-27)", () => {
       executor,
       // Chosen, not left out: a project with no record runs as `public` here.
       requireKnownProject: false,
+      // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
+      writes: "off",
       policy: memoryPolicyStore([record("list_issues", { dataClass: "public" }), record("get_commit", { dataClass: "public" })]),
       projects: memoryProjectStore([{ project: "work", dataClass: "internal" }]),
       quotas: memoryQuotaStore(),

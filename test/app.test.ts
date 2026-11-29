@@ -55,6 +55,8 @@ function app(turns: readonly (ModelTurn | Error)[], options: { codeMode?: () => 
     executor: options.executor ?? counting,
     // Chosen, not left out: a project with no record runs as `public` here.
     requireKnownProject: false,
+    // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
+    writes: "off",
     policy: memoryPolicyStore([record("list_issues", { dataClass: "internal" })]),
     projects: memoryProjectStore([{ project: "work", dataClass: "internal" }]),
     quotas: memoryQuotaStore(),

@@ -24,7 +24,7 @@ import { MCP_PATH } from "./mcp/adapter";
 import { quotaNetSavingStore } from "./meter/net-saving";
 import { statsReport } from "./meter/stats";
 import { githubWriteCheck } from "./connectors/github-write-check";
-import { githubTokenFor, MCP_HOST, mcpResponse } from "./mcp/production";
+import { githubTokenFor, MCP_HOST, mcpResponse, productionHeldSetCommitter } from "./mcp/production";
 import { outboundFetch } from "./net/outbound";
 import { d1ControlStore, d1EscalationStore, d1ProjectStore, d1QuotaStore, d1StatsStore, listProjectRecords, setClientChoice, setDependencyAllowlist, type StateDatabase } from "./storage/d1-stores";
 import type { Env } from "./worker/bindings";
@@ -57,7 +57,8 @@ export async function handle(request: Request, env: Env, access: AccessContext |
   const control = d1ControlStore(db);
   const audit = auditLog(d1AuditStore(db), now);
   const console_ = ownerConsole({ control, audit, now });
-  const queue = escalationQueue({ store: d1EscalationStore(db), control, audit, now, newId: () => crypto.randomUUID() });
+  // Task 3.1.3: the owner can approve a held set of writes here, and it is then sent.
+  const queue = escalationQueue({ store: d1EscalationStore(db), control, audit, now, newId: () => crypto.randomUUID(), commitHeldSet: productionHeldSetCommitter(env, now) });
   const mailer = bindingMailer(env.EMAIL, env.OWNER_EMAIL);
   // The owner's check that the GitHub credential cannot write. The answer goes in the audit log whatever it is.
   const writeCheck = async (owner: string, repo: string) => {

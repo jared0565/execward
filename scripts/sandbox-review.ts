@@ -11,6 +11,8 @@
  *            writes, the test runner, the repository reader and their records.
  * --recheck  With --writes: a second pass, also given the first pass's record and the
  *            database stores. Its reply goes to G.10-writes-recheck.json.
+ * --wiring   With --writes --recheck: also the files that join writes to production
+ *            (task 3.1.3) and what to look for there.
  * --dry-run  Prints the size and the most it could cost, and makes no call.
  *
  * Sends source files from this repository and the threat table. Nothing else.
@@ -88,6 +90,12 @@ Look hardest for:
 
 Say plainly, in the summary, whether you found any way for a write to happen that the owner's rules do not allow, and whether you would call any finding critical.`;
 
+/** `--writes --recheck --wiring`: task 3.1.3, where the code for writes is joined to production. */
+const WIRING_FILES = ["src/service.ts", "src/mcp/production.ts", "src/mcp/adapter.ts", "src/worker.ts", "src/broker/own-projects.ts", "src/contracts/policy.ts", "src/console/control.ts", "docs/decisions/3.1.3-tier1-writes.md", "docs/decisions/G.10-own-review.md"];
+const WIRING_INSTRUCTIONS = `
+
+10. This pass also covers task 3.1.3, which has NOT been deployed: the code for writes is now joined to the production service (docs/decisions/3.1.3-tier1-writes.md, src/service.ts, src/mcp/production.ts, src/worker.ts, src/broker/own-projects.ts). Review that joining hardest of all. The owner's rule is that only a project named in OWNER_PROJECTS may write, and only for a signed-in user; every other project and caller must behave exactly as before, with a write refused. Look for: any way a run in a project that is not on the list records, holds, sends or approves a write, or reaches the held-set lookup; any way the project named for a run, a held set or an approval differs between the check and the send; any way the user a set is held for is not the signed-in one; anything productionHeldSetCommitter trusts from the stored item that it should read again; any difference between what a run's own commit checks and what an approval in the console checks; whether the new policy field "compensation" can be absent, empty or changed for a write that is sent; and anything the record's own list of limits understates. For the third pass's findings (3-F1 to 3-F7 in the review record), say whether each fix is present and closes its finding.`;
+
 const INSTRUCTIONS = `You are reviewing the security of a sandbox, written by another AI model, for flaws its author missed.
 
 The system: an AI model writes a short JavaScript script. The script runs in a Cloudflare Dynamic Worker isolate with no network. Its only way out is a broker in the host, which checks every tool call against a policy table before calling the tool. All tools are read-only today. The script is untrusted: assume it is written by an attacker, or by a model following text an attacker planted in tool results.
@@ -122,8 +130,16 @@ async function main(): Promise<void> {
   const folders = writes ? [...FOLDERS, ...WRITES_FOLDERS] : gate2 ? [...FOLDERS, ...GATE2_FOLDERS] : FOLDERS;
   // The second pass of the writes review is given the first pass's record, and the stores its fixes changed.
   const recheck = writes && process.argv.includes("--recheck");
-  const files = writes ? [...FILES, ...WRITES_FILES, ...(recheck ? ["src/storage/d1-stores.ts", "docs/reviews/G.10-writes-review.md"] : [])] : gate2 ? [...FILES, ...GATE2_FILES] : FILES;
-  const extra = writes ? WRITES_INSTRUCTIONS : gate2 ? GATE2_INSTRUCTIONS : "";
+  // And, from task 3.1.3 on, the place where all of it is joined to production.
+  const wiring = recheck && process.argv.includes("--wiring");
+  const listed = writes
+    ? [...FILES, ...WRITES_FILES, ...(recheck ? ["src/storage/d1-stores.ts", "docs/reviews/G.10-writes-review.md"] : []), ...(wiring ? WIRING_FILES : [])]
+    : gate2
+      ? [...FILES, ...GATE2_FILES]
+      : FILES;
+  // A file named twice is sent once.
+  const files = [...new Set(listed)];
+  const extra = writes ? `${WRITES_INSTRUCTIONS}${wiring ? WIRING_INSTRUCTIONS : ""}` : gate2 ? GATE2_INSTRUCTIONS : "";
   const instructions = extra === "" ? INSTRUCTIONS : INSTRUCTIONS.replace("\n\nReply with JSON only", `${extra}\n\nReply with JSON only`);
   const paths = [...folders.flatMap((folder) => readdirSync(folder).filter((name) => name.endsWith(".ts")).sort().map((name) => join(folder, name).replaceAll("\\", "/"))), ...files];
   const input = [`# Threat table\n\n${readFileSync(THREATS, "utf8")}`, ...paths.map((path) => `# File: ${path}\n\n${readFileSync(path, "utf8")}`)].join("\n\n---\n\n");

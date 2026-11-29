@@ -12,6 +12,7 @@ import { brokerHost, type ToolDefinition, type Upstream } from "./broker/broker"
 import { exposureFor, type Exposure, type Gate, type ProjectRecord, type ProjectStore, CLIENT_DATA_GATE, CLIENT_OPTED_OUT_MESSAGE } from "./broker/exposure";
 import type { PolicyStore } from "./broker/policy-store";
 import { admitRun, releaseRun, type QuotaStore } from "./broker/quotas";
+import { quotaWriteLedger } from "./broker/write-ledger";
 import type { AttemptGate } from "./code-tool/attempts";
 import { callGate, runGate, type ControlStore } from "./console/control";
 import type { MeterFactory } from "./meter/meter";
@@ -59,10 +60,36 @@ export interface CodeToolServiceDeps {
   readonly review?: CodeToolDeps["review"];
   /** Keeps the net saving after verification (task 2.2.5). */
   readonly netSaving?: CodeToolDeps["netSaving"];
+  /**
+   * Whether a script's writes are recorded and sent (task 3.1.3), and what that needs.
+   * Required, so that "off" is a choice someone made and not an omission. With "off", a
+   * script that calls a tool that writes is refused and its run ends, as it always was.
+   */
+  readonly writes: WritesWiring | "off";
   /** Only tests pass this. Production uses `CLIENT_DATA_GATE`. */
   readonly gate?: Gate;
   /** Only the adversarial suite passes this, to set the caps a case then tries to pass. Production uses `RUN_LIMITS`. */
   readonly limits?: ExecutionLimits;
+}
+
+/** A set of writes that needs the owner's approval, as the run path hands it over. */
+export type HeldWrites = Parameters<NonNullable<CodeToolDeps["onWritesHeld"]>>[0];
+
+/**
+ * What recording a script's writes needs (FR-42, FR-11, FR-15, FR-26). All of it, or
+ * none: there is no way to turn the dry run on without the ledger, the owner's queue
+ * and the lookup.
+ */
+export interface WritesWiring {
+  /** Whether this project's runs may write at all. Any other project's are refused as before. */
+  readonly projectMayWrite: (project: string) => boolean;
+  /**
+   * Puts a checked set in the owner's queue, held for `user`, and returns the item's ID.
+   * If it fails, the set is dropped and nothing is written.
+   */
+  readonly hold: (held: HeldWrites, user: string) => Promise<string>;
+  /** Answers a script that asks what became of a held set. Bound here to the caller and project. It must not throw. */
+  readonly heldWrites: (id: unknown, asker: { readonly user: string; readonly project: string }) => Promise<unknown>;
 }
 
 /**
@@ -104,6 +131,12 @@ export interface CallerContext {
    * makes one per task with `attemptGate()` and passes the same one each time.
    */
   readonly attempts: AttemptGate;
+  /**
+   * Who is signed in, as sign-in gave it. Never taken from the request body. Without it
+   * nothing is written: a held set must be held for someone, and only that someone may
+   * ask what became of it.
+   */
+  readonly user?: string;
 }
 
 export type CodeToolService = (rawInput: unknown, caller: CallerContext) => Promise<CodeToolOutput>;
@@ -152,6 +185,11 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
       return record?.clientChoice?.aiUse === "off" ? { code: "code_mode_off", message: CLIENT_OPTED_OUT_MESSAGE } : undefined;
     };
     const quotaContext = (project: string) => ({ store: deps.quotas, project, now: deps.now });
+    // Task 3.1.3: writes are recorded only where they are wired, for a signed-in caller, and
+    // for a project that may write. Anything less and the broker refuses a write as before.
+    const wiring = deps.writes === "off" ? undefined : deps.writes;
+    const user = typeof caller.user === "string" && caller.user !== "" ? caller.user : undefined;
+    const writing = wiring !== undefined && user !== undefined ? { wiring, user } : undefined;
 
     return runCodeTool(rawInput, {
       executor: deps.executor,
@@ -165,6 +203,8 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
       ...(deps.onCrossCheckDisagreement ? { onCrossCheckDisagreement: deps.onCrossCheckDisagreement } : {}),
       ...(deps.review ? { review: deps.review } : {}),
       ...(deps.netSaving ? { netSaving: deps.netSaving } : {}),
+      // Asked only when a set is held, which happens only for a project that may write.
+      ...(writing ? { onWritesHeld: (held: HeldWrites) => writing.wiring.hold(held, writing.user), heldWritesCanBeAsked: true } : {}),
       control: mayStart,
       ...(deps.requireKnownProject ? { projectKnown: async (project: string) => (await projects.get(project)) !== undefined } : {}),
       exposure,
@@ -196,6 +236,15 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
           control: callGate(control, run.project),
           // Resolved before the first call is forwarded; a failure refuses every call.
           maxDataClass: exposure(run.project).then((found) => found.allowed),
+          // FR-42: the dry run, with the record of writes already sent (FR-15) and the lookup of a
+          // held set (FR-26). The ledger is on the shared store, not this run's short memory.
+          ...(writing && writing.wiring.projectMayWrite(run.project)
+            ? {
+                writes: "record" as const,
+                ledger: quotaWriteLedger(deps.quotas, { project: run.project, runId: run.runId }, deps.now),
+                heldWrites: (id: unknown) => writing.wiring.heldWrites(id, { user: writing.user, project: run.project }),
+              }
+            : {}),
         });
       },
     });

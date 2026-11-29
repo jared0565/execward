@@ -18,7 +18,7 @@ import type { MeterFactory, MeterRecord, RunMeter } from "../meter/meter";
 import type { NetSavingEntry } from "../meter/net-saving";
 import { metricFor, type MetricsSink } from "../metrics/metrics";
 import type { CommitOutcome } from "../broker/broker";
-import { changeSetHash, type PlannedWrite } from "../broker/change-set";
+import { changeSetHash, compensationOf, type PlannedWrite } from "../broker/change-set";
 import type { AttemptGate } from "./attempts";
 import { releaseGate, type GateCheck } from "./release-gate";
 import { crossCheck, type CheckedFigure } from "../verify/cross-check";
@@ -757,6 +757,9 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
                 path: write.path,
                 tier: write.tier,
                 definitionHash: write.definitionHash,
+                // FR-6: how this write is undone, from the tool's policy record. A write whose record
+                // does not say is not sent (src/broker/change-set.ts), so this is absent only then.
+                ...(compensationOf(write) === undefined ? {} : { compensation: compensationOf(write) }),
                 // As data, not as text, so the log's redaction sees each field's name.
                 args: write.argsJson.length > MAX_LOGGED_ARGUMENT_BYTES ? `[${write.argsJson.length} characters of arguments, not logged in full]` : (JSON.parse(write.argsJson) as unknown),
               })),

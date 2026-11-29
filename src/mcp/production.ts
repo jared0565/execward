@@ -35,10 +35,15 @@ import { logMetricsSink } from "../metrics/metrics";
 import { bindingMailer, CONSOLE_URL } from "../console/mailer";
 import { outboundFetch } from "../net/outbound";
 import { registry } from "../registry/registry";
-import { codeToolService, type CodeToolService } from "../service";
+import { codeToolService, type CodeToolService, type WritesWiring } from "../service";
+import { commitChangeSet, type CommitDeps, type CommitOutcome } from "../broker/commit";
+import { ownerProject } from "../broker/own-projects";
+import { quotaWriteLedger } from "../broker/write-ledger";
+import { callGate } from "../console/control";
+import { heldWritesLookup } from "../console/held-writes";
 import { attemptKey, storedAttemptGate } from "../code-tool/stored-attempts";
 import type { AttemptGate } from "../code-tool/attempts";
-import { escalationQueue, triggerFor } from "../console/escalations";
+import { escalationQueue, triggerFor, type HeldSetCommitter } from "../console/escalations";
 import { d1AttemptStore, d1ControlStore, d1EscalationStore, d1ProjectStore, d1QuotaStore, d1SettingsSeenStore, d1StatsStore, type StateDatabase } from "../storage/d1-stores";
 import { productionReviewer } from "../verify/production";
 import { quotaNetSavingStore } from "../meter/net-saving";
@@ -123,6 +128,71 @@ export function productionAlerts(env: McpEnv, now: () => number): AlertDeps {
   return { ...(mailer === undefined ? {} : { mailer }), baseUrl: CONSOLE_URL, counts: d1QuotaStore(env.DB as StateDatabase), now };
 }
 
+/**
+ * Recording a script's writes, on the production database (task 3.1.3). Only a project in
+ * `OWNER_PROJECTS` may write. A set that needs the owner is put in the owner's queue, held
+ * for the signed-in user; the same user, in the same project, can ask what became of it.
+ */
+export function productionWrites(env: McpEnv, now: () => number): WritesWiring {
+  const db = env.DB as StateDatabase & AuditDatabase;
+  const escalations = d1EscalationStore(db);
+  const lookup = heldWritesLookup(escalations, now);
+  return {
+    projectMayWrite: (project) => ownerProject(project),
+    async hold(held, user) {
+      const queue = escalationQueue({ store: escalations, control: d1ControlStore(db), audit: auditLog(d1AuditStore(db), now), now, newId: () => crypto.randomUUID() });
+      const item = await queue.raise({
+        trigger: "tier2_action",
+        project: held.project,
+        runId: held.runId,
+        report: held.report,
+        changeSet: { hash: held.hash, writes: held.writes, ...(held.newDependencies ? { newDependencies: held.newDependencies } : {}) },
+        heldFor: { user },
+        // Every check passed, or the set would not have been held. Where each call goes is the owner's to read.
+        context: { everyCheckPassed: true },
+      });
+      return item.id;
+    },
+    heldWrites: (id, asker) => lookup(id, asker),
+  };
+}
+
+/**
+ * Sends a held set the owner approved in the console (tasks 3.1.4 and 3.1.3). Everything is
+ * read again now: whether the project may still write, what its client has asked for, each
+ * tool's record and definition, the owner's switches, the record of writes already sent.
+ * It never throws.
+ */
+export function productionHeldSetCommitter(env: McpEnv, now: () => number): HeldSetCommitter {
+  const db = env.DB as StateDatabase & AuditDatabase;
+  const dropped = (why: string): CommitOutcome => ({ status: "dropped", error: { code: "policy_denied", message: `the change set was dropped and nothing was written: ${why}` } });
+  return async (held) => {
+    let deps: CommitDeps;
+    try {
+      // The list may have changed since the set was held. Nothing below is reached for a project off it.
+      if (!ownerProject(held.project)) return dropped("this project's runs may not write");
+      const project = await d1ProjectStore(db).get(held.project);
+      if (project === undefined) return dropped("the project has no record");
+      if (project.clientChoice?.aiUse === "off") return dropped("the project's client has asked for no AI use");
+      githubSettings = { appId: env.GITHUB_APP_ID, installationId: env.GITHUB_APP_INSTALLATION_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY };
+      const { pins } = await githubPinsAndPolicy();
+      const pinned = registry({ pins, current: async (path) => pins.find((pin) => pin.path === path)?.definition });
+      deps = {
+        store: d1PolicyStore(env.DB as D1Like),
+        upstream: githubUpstream({ token: githubToken, fetch: outboundFetch() }),
+        definitionFor: (record) => pinned.definitionFor(record),
+        // Read from the database each time it is asked: an approval is rare, and a switch thrown a moment ago must count.
+        control: callGate(d1ControlStore(db), held.project),
+        ledger: quotaWriteLedger(d1QuotaStore(db), { project: held.project, runId: held.runId }, now),
+      };
+    } catch {
+      // Nothing has been sent: every line above only reads.
+      return dropped("what is needed to send it could not be read");
+    }
+    return commitChangeSet(held.writes, deps, { hash: held.hash });
+  };
+}
+
 /** The code tool with every store on the production database. */
 export async function productionService(env: McpEnv, now: () => number, labels: Readonly<Record<string, string>> = {}): Promise<CodeToolService> {
   const db = env.DB as StateDatabase & AuditDatabase;
@@ -138,6 +208,9 @@ export async function productionService(env: McpEnv, now: () => number, labels: 
     projects: d1ProjectStore(db),
     // Here the project's name is the calling model's own word, so only a project on record is run.
     requireKnownProject: true,
+    // Task 3.1.3: on for the owner's own projects only (src/broker/own-projects.ts). No tool on
+    // production's list writes, and the GitHub connector sends only GET, so nothing is written yet.
+    writes: productionWrites(env, now),
     quotas: d1QuotaStore(db),
     audit: d1AuditStore(db),
     control: d1ControlStore(db),
@@ -253,6 +326,8 @@ export async function mcpResponse(
   const listed = await productionDirectTools(labels.model, policyRecords ?? (() => d1PolicyStore(env.DB as D1Like).list()));
   return mcpAdapter({ service: service ?? (await productionService(env, now, labels)) }).serve(request, {
     providerRoute: "unknown",
+    // Who a held set of writes is held for: the signed-in owner, as Access gave it.
+    user: principal.id,
     ...(listed.length === 0 ? {} : { directTools: listed }),
     ...(attempts === undefined ? {} : { attemptsFor: attempts }),
     ...(noticesFor === undefined ? {} : { noticesFor }),

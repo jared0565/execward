@@ -76,7 +76,8 @@ function describe(item: EscalationItem, planned: number): HeldAnswer {
   if (item.status === "expired") return { status: "expired", planned, note: NOTES.expired };
   if (item.resolution?.optionId === "reject") return { status: "rejected", planned, note: NOTES.rejected };
   const result = item.changeSet?.result;
-  if (result === undefined) return { status: "approved", planned, made: 0, alreadyMade: 0, sent: "not_known", note: NOTES.not_known };
+  // No outcome kept, or one that says the sending broke with no record of what was sent.
+  if (result === undefined || result.unknown === true) return { status: "approved", planned, made: 0, alreadyMade: 0, sent: "not_known", note: NOTES.not_known };
   const sent = result.status === "committed" ? "all" : result.status === "stopped" ? "some" : "none";
   return { status: "approved", planned, made: result.made, alreadyMade: result.alreadyMade, sent, ...(result.failedAt === undefined ? {} : { failedAt: result.failedAt }), note: NOTES[sent] };
 }

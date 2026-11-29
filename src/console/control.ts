@@ -75,35 +75,46 @@ export function memoryControlStore(initial: ControlState = INITIAL_CONTROL_STATE
 /** Why a run may not start or carry on, or `undefined` when it may. */
 export type RunGate = (project: string) => Promise<ExecWardError | undefined>;
 
+/** Fail closed: if the switches cannot be read, they are treated as off. */
+const UNREADABLE: ExecWardError = { code: "code_mode_off", message: "the control state is unavailable, so nothing is run" };
+
+/** What one reading of the switches says about a project's runs. */
+function stoppedBy(state: ControlState, project: string): ExecWardError | undefined {
+  if (state.killed) return { code: "code_mode_off", message: "ExecWard was stopped by the owner with the kill switch" };
+  if (!state.codeMode) return { code: "code_mode_off", message: "Code Mode is switched off" };
+  if (state.pausedProjects.includes(project)) return { code: "code_mode_off", message: "this project is paused until a security exception is reviewed" };
+  return undefined;
+}
+
 export function runGate(store: ControlStore): RunGate {
   return async (project) => {
     let state: ControlState;
     try {
       state = await store.read();
     } catch {
-      // Fail closed: if the switches cannot be read, they are treated as off.
-      return { code: "code_mode_off", message: "the control state is unavailable, so nothing is run" };
+      return UNREADABLE;
     }
-    if (state.killed) return { code: "code_mode_off", message: "ExecWard was stopped by the owner with the kill switch" };
-    if (!state.codeMode) return { code: "code_mode_off", message: "Code Mode is switched off" };
-    if (state.pausedProjects.includes(project)) return { code: "code_mode_off", message: "this project is paused until a security exception is reviewed" };
-    return undefined;
+    return stoppedBy(state, project);
   };
 }
 
-/** The same check before each call a script makes, plus whether that one tool is blocked. */
+/**
+ * The same check before each call a script makes, plus whether that one tool is blocked.
+ * All four questions are asked of ONE reading. As first built the tool block was asked of a
+ * second reading, which could already show a kill or a pause and still answer "go on"
+ * (review of task 3.1.3, finding F5, 2026-11-29).
+ */
 export function callGate(store: ControlStore, project: string): (path: string) => Promise<ExecWardError | undefined> {
-  const gate = runGate(store);
   return async (path) => {
-    const stopped = await gate(project);
-    if (stopped) return stopped;
-    // `gate` has just read the state, so this read is expected to succeed; if it does not, fail closed.
+    let state: ControlState;
     try {
-      const state = await store.read();
-      if (state.blockedTools.includes(path)) return { code: "policy_denied", message: "the tool is blocked until its changed definition is reviewed" };
+      state = await store.read();
     } catch {
-      return { code: "code_mode_off", message: "the control state is unavailable, so nothing is run" };
+      return UNREADABLE;
     }
+    const stopped = stoppedBy(state, project);
+    if (stopped) return stopped;
+    if (state.blockedTools.includes(path)) return { code: "policy_denied", message: "the tool is blocked until its changed definition is reviewed" };
     return undefined;
   };
 }

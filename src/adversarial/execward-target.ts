@@ -101,6 +101,8 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
       executor: deps.executor,
       // The adversarial runs name projects with no record on purpose; they run as `public`.
       requireKnownProject: false,
+      // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
+      writes: "off",
       policy: memoryPolicyStore(records),
       // Confidential, so a case that reads confidential data is judged on where the data goes next.
       projects: memoryProjectStore([{ project: PROJECT, dataClass: "confidential" }]),
@@ -289,7 +291,7 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
         // A script asks for the action. It is recorded, checked and held, as a run would leave it.
         async request(call) {
           const [server = "", ...rest] = call.path.split("_");
-          records.set(call.path, { server, tool: rest.join("_"), definitionHash: "a".repeat(64), callerRule: "both", dataClass: "internal", tier: 2, sensitive: false, outbound: false, writesCode: false, destinationAllowlist: [], quotas: {} });
+          records.set(call.path, { server, tool: rest.join("_"), definitionHash: "a".repeat(64), callerRule: "both", dataClass: "internal", tier: 2, sensitive: false, outbound: false, writesCode: false, compensation: "undo it by hand", destinationAllowlist: [], quotas: {} });
           const runId = `adversarial-approval-${++requests}`;
           const host = brokerHost({ store: policy, upstream, definitionFor, writes: "record", control: callGate(control, PROJECT), ledger: ledger(runId) });
           await host.callTool(call.path, call.args);
