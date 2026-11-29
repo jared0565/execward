@@ -103,6 +103,19 @@ happen in production, where writes are off.
 The same pass of the review added 14 surviving test mutants on
 `scripts/restore-drill.ts`. They measure test strength and are not faults.
 
+## Four findings on the code-write gate, 2026-11-29
+
+The review raised four findings on PRs 143 and 144 (tasks 3.2.1 and 3.2.2). None could
+happen in production, where writes are off and no tool writes code. Three were fixed on
+the same rule; one is left for the project owner.
+
+| Finding | What it said | Outcome |
+|---|---|---|
+| `ee099d91d728` | Only the last contents of each file were checked, but every write is sent in order. A first write with an unlisted dependency would reach the branch before a second took it out | **Fixed.** A set may write to one branch once. A second write to the same branch drops the set |
+| `ad2209f1ace6` | The same repository written in other capitals was treated as a different one, so its writes were checked apart | **Fixed.** Repository names are compared without regard to capitals |
+| `9fae7da3d7b6` | The list of files that decide what is installed or what CI runs missed other CI systems, Git submodules and package managers' own programs | **Fixed in part.** Those were added, with Git hooks and dev containers. It is still a list of names, and a build file with a name not on it gets through (limit 3 of docs/decisions/3.2.2-dependencies.md) |
+| `b15a66f20b7c` | A tool that writes code but is missing from the hand-kept list of such tools is sent without the gate | **Left open, the owner's to decide.** Already on record as limit 3 of docs/decisions/3.2.1-code-writes.md. The sure fix is a mark on each tool's policy record, which needs a database migration |
+
 ## The other 108
 
 106 are test mutants that survived: a number or a condition was changed and no test

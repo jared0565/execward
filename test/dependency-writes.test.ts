@@ -75,7 +75,7 @@ describe("scripts never install packages (FR-37, task 3.2.2)", () => {
   });
 
   it("refuses a change to any file that decides what is installed or what CI runs, other than package.json", async () => {
-    for (const path of ["package-lock.json", "web/yarn.lock", "pnpm-lock.yaml", ".npmrc", "api/.npmrc", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "Cargo.toml", "go.mod", "Gemfile", "Dockerfile", "docker/Dockerfile.prod", ".github/workflows/ci.yml", "sub/.github/workflows/x.yml", "app/App.csproj", "PACKAGE-LOCK.JSON"]) {
+    for (const path of ["package-lock.json", "web/yarn.lock", "pnpm-lock.yaml", ".npmrc", "api/.npmrc", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "Cargo.toml", "go.mod", "Gemfile", "Dockerfile", "docker/Dockerfile.prod", ".github/workflows/ci.yml", "sub/.github/workflows/x.yml", "app/App.csproj", "PACKAGE-LOCK.JSON", ".gitmodules", ".gitattributes", ".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml", ".circleci/config.yml", ".husky/pre-commit", ".yarn/releases/yarn-4.0.0.cjs", ".devcontainer/devcontainer.json", "bunfig.toml", "deno.json", ".git/hooks/pre-commit"]) {
       const { commit, sent, checked } = world();
       expect(await commit([push({ [path]: "anything" })]), path).toMatchObject({ status: "dropped", error: { code: "policy_denied", message: expect.stringContaining("a script may not write it") } });
       expect(sent, path).toEqual([]);
@@ -192,13 +192,16 @@ describe("a new dependency comes only from the project's list, and is the owner'
     expect(await other.commit([push({ "tools/package.json": JSON.stringify({ dependencies: { "left-pad": "^1.3.0" } }) })])).toMatchObject({ status: "dropped" });
   });
 
-  it("judges the file as it stands after the last write to it in the set", async () => {
-    const { commit } = world();
-    // The first write adds an unlisted dependency; a later write to the same file takes it out again.
-    expect(await commit([push({ "package.json": manifest({ dependencies: { ...BEFORE.dependencies, "left-pad": "^1.3.0" } }) }), push({ "package.json": manifest({}) })])).toMatchObject({ status: "committed" });
-    // And the other way round is refused.
-    const other = world();
-    expect(await other.commit([push({ "package.json": manifest({}) }), push({ "package.json": manifest({ dependencies: { ...BEFORE.dependencies, "left-pad": "^1.3.0" } }) })])).toMatchObject({ status: "dropped" });
+  it("does not let an unlisted dependency reach the branch in an earlier write that a later one undoes", async () => {
+    // Every write is sent, so the first would be on the branch before the second took the dependency out.
+    for (const calls of [
+      [push({ "package.json": manifest({ dependencies: { ...BEFORE.dependencies, "left-pad": "^1.3.0" } }) }), push({ "package.json": manifest({}) })],
+      [push({ "package.json": manifest({}) }), push({ "package.json": manifest({ dependencies: { ...BEFORE.dependencies, "left-pad": "^1.3.0" } }) })],
+    ]) {
+      const { commit, sent } = world();
+      expect(await commit(calls)).toMatchObject({ status: "dropped", error: { code: "policy_denied" } });
+      expect(sent).toEqual([]);
+    }
   });
 
   it("checks the list again when the owner approves", async () => {
