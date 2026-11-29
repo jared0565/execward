@@ -36,6 +36,45 @@ const SOURCE = "exports.add = (a, b) => a + b;\n";
 // Starting a container takes a while the first time.
 const SLOW = { timeout: 240_000 };
 
+interface GateReply {
+  readonly status: string;
+  readonly code?: string;
+  readonly sent: number;
+  readonly newDependencies?: readonly string[];
+}
+
+/** One made-up run through the product's own gate, with the real container behind it. */
+async function gate(body: { base: Record<string, string>; files: Record<string, string>; branch: string; allow?: string[] }): Promise<GateReply> {
+  const response = await fetch(`${URL_BASE}/code-gate`, { method: "POST", headers: { authorization: `Bearer ${SECRET}` }, body: JSON.stringify(body) });
+  if (!response.ok) throw new Error(`the test Worker answered ${response.status}`);
+  return (await response.json()) as GateReply;
+}
+
+describe("the code-write gate with the real runner behind it (FR-37, task 3.2.1)", () => {
+  const BASE = { "package.json": manifest({ test: "node --test" }), "src/add.js": SOURCE, "test/add.test.js": test(4) };
+
+  it("sends a change whose tests pass", SLOW, async () => {
+    expect(await gate({ base: BASE, files: { "src/add.js": "exports.add = (a, b) => b + a;\n" }, branch: "execward/tidy" })).toEqual({ status: "committed", sent: 1 });
+  });
+
+  it("never sends a change with a failing test", SLOW, async () => {
+    // The change breaks the function. The project's own test, untouched, catches it.
+    expect(await gate({ base: BASE, files: { "src/add.js": "exports.add = (a, b) => a - b;\n" }, branch: "execward/break" })).toEqual({ status: "dropped", code: "assertion_failed", sent: 0 });
+  });
+
+  it("drops a write to the default branch without starting a container", { timeout: 30_000 }, async () => {
+    expect(await gate({ base: BASE, files: { "src/add.js": SOURCE }, branch: "main" })).toEqual({ status: "dropped", code: "policy_denied", sent: 0 });
+  });
+
+  it("holds a change that adds a listed dependency, after its tests pass with the dependency installed", SLOW, async () => {
+    const uses = 'const { test } = require("node:test");\nconst assert = require("node:assert");\nconst ms = require("ms");\ntest("uses the package", () => { assert.strictEqual(ms("1s"), 1000); });\n';
+    const files = { "package.json": JSON.stringify({ name: "fixture", private: true, scripts: { test: "node --test" }, dependencies: { ms: "2.1.3" } }), "test/ms.test.js": uses };
+    expect(await gate({ base: BASE, files, branch: "execward/add-ms", allow: ["npm:ms"] })).toEqual({ status: "held", newDependencies: ["npm:ms"], sent: 0 });
+    // The same change where the dependency is not on the list: dropped, and nothing is installed.
+    expect(await gate({ base: BASE, files, branch: "execward/add-ms", allow: [] })).toEqual({ status: "dropped", code: "policy_denied", sent: 0 });
+  });
+});
+
 describe("a project's checks in a real container (FR-37)", () => {
   it("passes a change whose tests pass", SLOW, async () => {
     expect(await checks({ "package.json": manifest({ test: "node --test" }), "src/add.js": SOURCE, "test/add.test.js": test(4) })).toEqual([{ name: "tests", passed: true }]);
@@ -107,6 +146,7 @@ describe("a project's checks in a real container (FR-37)", () => {
   });
 
   it("refuses a request without the secret", async () => {
+    expect((await fetch(`${URL_BASE}/code-gate`, { method: "POST", body: "{}" })).status).toBe(401);
     const response = await fetch(`${URL_BASE}/checks`, { method: "POST", body: "{}" });
     expect(response.status).toBe(401);
   });
