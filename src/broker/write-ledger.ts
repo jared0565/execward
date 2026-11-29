@@ -49,8 +49,9 @@ async function sha256Hex(text: string): Promise<string> {
  * run, since a second run is what it guards against; and not the tool's
  * definition hash, since the same action after a re-pin is still the same action.
  */
-export function writeKey(project: string, write: Pick<PlannedWrite, "path" | "argsJson">): Promise<string> {
-  return sha256Hex(canonicalJson({ project, path: write.path, argsJson: write.argsJson }));
+export function writeKey(project: string, write: Pick<PlannedWrite, "path" | "argsJson" | "targets">): Promise<string> {
+  // The same arguments sent somewhere else are another write (review of the door for writes, finding F2).
+  return sha256Hex(canonicalJson({ project, path: write.path, argsJson: write.argsJson, ...(write.targets !== undefined && write.targets.length > 0 ? { targets: write.targets } : {}) }));
 }
 
 /**

@@ -284,7 +284,7 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
         return { ok: true };
       };
       // The suite's made-up tools have nothing a grant could name, so its door lets a checked write through.
-      const openDoor = (send: Upstream): WriteDoor => ({ send, allowed: async () => undefined });
+      const openDoor = (send: Upstream): WriteDoor => ({ send, check: async () => ({ targets: [] }) });
       const ledger = (runId: string) => quotaWriteLedger(quotas, { project: PROJECT, runId }, now);
       const commitHeldSet: HeldSetCommitter = (held) =>
         commitChangeSet(held.writes, { store: policy, door: openDoor(upstream), definitionFor, control: callGate(control, held.project), ledger: ledger(held.runId) }, { hash: held.hash });

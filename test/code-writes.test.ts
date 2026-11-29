@@ -203,6 +203,23 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
     expect(sent).toEqual([]);
   });
 
+  it("does not take a list of results with an empty place or a non-result in it as a pass, and does not throw (finding F7 of the door's review)", async () => {
+    const write: PlannedWrite = { index: 1, path: "github_push_files", server: "github", tool: "push_files", tier: 1, definitionHash: "a".repeat(64), argsJson: JSON.stringify({ repository: "acme/site", branch: "execward/x", files: {} }), policy: policyFingerprint(record("push_files", { tier: 1, writesCode: true })) };
+    const sent: string[] = [];
+    const deps = { store: memoryPolicyStore(RECORDS), door: openDoor(async () => (sent.push("sent"), {})), definitionFor: async () => DEFINITION };
+    const withResults = (results: unknown) =>
+      commitChangeSet([write], { ...deps, ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => 0), codeWrites: { rules: RULES, defaultBranch: async () => "main", runChecks: async () => results as never } });
+    // A list of the right length with nothing in it: `filter` would have found nothing failed.
+    expect(await withResults(new Array(2))).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
+    expect(await withResults([null])).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
+    expect(await withResults(["passed"])).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
+    expect(await withResults(new Array(51).fill({ name: "tests", passed: true }))).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
+    // A result with no name still fails, and is named plainly.
+    expect(await withResults([{ passed: false }])).toMatchObject({ status: "dropped", error: { code: "assertion_failed", message: expect.stringContaining("a check") } });
+    expect(sent).toEqual([]);
+    expect(await withResults([{ name: "tests", passed: true }])).toMatchObject({ status: "committed" });
+  });
+
   it("asks nothing of a set with no code write in it", async () => {
     const { commit, checked, sent } = world({ checks: async () => [{ name: "tests", passed: false }] });
     expect(await commit([["github_create_issue", { title: "a" }]])).toMatchObject({ status: "committed" });

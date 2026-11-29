@@ -54,6 +54,14 @@ export interface PlannedWrite {
    * time the set is to be sent, the checks no longer stand and the set is dropped.
    */
   readonly policy: string;
+  /**
+   * What the write would change, as the door for writes found it when the call was checked
+   * (src/broker/write-door.ts): names that do not change when the thing is renamed. They are
+   * part of what the owner approves and of what counts as "this same write". When the set is
+   * sent the door is asked again, and an answer that differs is refused: the same arguments
+   * must not be sent somewhere else.
+   */
+  readonly targets?: readonly string[];
 }
 
 /** A policy record as one text, the same for the same record whatever order its fields are in. */
@@ -121,7 +129,7 @@ export function changeSetHash(writes: readonly PlannedWrite[]): Promise<string> 
     // Everything the owner is shown of a write, and the policy it was checked under, is in the
     // hash: a stored write changed in any of them is no longer the set that was approved
     // (review finding F2 of the third pass, 2026-11-29).
-    canonicalJson(writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, definitionHash: write.definitionHash, policy: write.policy, argsJson: write.argsJson }))),
+    canonicalJson(writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, definitionHash: write.definitionHash, policy: write.policy, ...(write.targets !== undefined && write.targets.length > 0 ? { targets: write.targets } : {}), argsJson: write.argsJson }))),
   );
 }
 

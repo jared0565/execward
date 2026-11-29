@@ -421,8 +421,17 @@ export async function checkCodeWrites(writes: readonly PlannedWrite[], gate: Cod
       // The runner's own words are not passed on.
       return stop("upstream_error", "the project's tests and linters could not be run");
     }
-    if (!Array.isArray(results) || results.length === 0) return stop("upstream_error", "the project's tests and linters could not be run");
-    const failed = results.filter((result) => result.passed !== true).map((result) => String(result.name).replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 40));
+    if (!Array.isArray(results) || results.length === 0 || results.length > 50) return stop("upstream_error", "the project's tests and linters could not be run");
+    // Each place in the list is looked at by its number: `filter` passes over a place with
+    // nothing in it, and a result that is not an object would throw (review of the door for
+    // writes, finding F7, 2026-11-29).
+    const failed: string[] = [];
+    for (let at = 0; at < results.length; at += 1) {
+      const result: unknown = Object.hasOwn(results, at) ? results[at] : undefined;
+      if (typeof result !== "object" || result === null) return stop("upstream_error", "the project's tests and linters could not be run");
+      const { name, passed } = result as { name?: unknown; passed?: unknown };
+      if (passed !== true) failed.push((typeof name === "string" ? name : "a check").replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 40));
+    }
     if (failed.length > 0) {
       // Retryable: the model can change the code and ask again.
       return stop("assertion_failed", `the change to branch "${change.branch}" did not pass the project's checks (${failed.slice(0, 5).join(", ")}). Nothing reached the branch`);

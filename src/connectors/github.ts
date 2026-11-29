@@ -521,6 +521,10 @@ export async function githubGetJson(deps: GithubConnectorDeps, url: string): Pro
 export function githubUpstream(deps: GithubConnectorDeps): Upstream {
   return async ({ record, args }) => {
     if (record.server !== "github") throw new Error(`the GitHub connector was given a call for "${record.server}"`);
+    // A file's whole text is handed over only under a record that marks the tool sensitive,
+    // and nothing is asked of GitHub otherwise. The other tools had this rule already; this one
+    // answered before reaching it (review of the door for writes, finding F5, 2026-11-29).
+    if (record.tool === "get_file_contents" && !record.sensitive) throw new UpstreamToolError("this tool hands over a file's contents and is not marked sensitive");
     const parsed = await githubGetJson(deps, githubRequestUrl(record.tool, args));
     if (record.tool === "get_file_contents" && typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const file = parsed as { type?: unknown; path?: unknown; sha?: unknown; size?: unknown; encoding?: unknown; content?: unknown };
@@ -573,6 +577,7 @@ export function githubWriteTargets(): TargetsOf {
  * send GET and is for reads. This connector has no tool that writes, so it sends nothing.
  */
 export function githubWriteSend(): WriteDoor["send"] {
+  // A tool that writes must send to the repositories in `targets`, by their numbers.
   return async ({ record }) => {
     throw new UpstreamToolError(`the GitHub connector has no tool that writes, so "${record.tool}" was not sent`);
   };

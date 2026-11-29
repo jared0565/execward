@@ -28,7 +28,7 @@ import type { CodeWriteGate } from "./code-writes";
 import { commitChangeSet, type CommitOutcome } from "./commit";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
-import type { EffectOf, WriteDoor } from "./write-door";
+import type { DoorAnswer, EffectOf, WriteDoor } from "./write-door";
 import type { WriteLedger } from "./write-ledger";
 import { countCall, MAX_COUNT_BLOCK, memoryQuotaStore, returnCalls, type QuotaContext } from "./quotas";
 
@@ -492,18 +492,20 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         // (review finding F6 of the third pass, 2026-11-29).
         // What the write would change must be in what this project may write to. Asked of the
         // connector, about the text as it will be sent (condition 1 of the review of task 3.1.3).
-        let outside: ExecWardError | undefined;
+        let answer: DoorAnswer;
         try {
-          outside = door ? await door.allowed({ record, args: kept }) : { code: "policy_denied", message: "there is no way to send a write" };
+          answer = door ? await door.check({ record, args: kept }) : { refused: { code: "policy_denied", message: "there is no way to send a write" } };
         } catch {
-          outside = { code: "policy_denied", message: "the write was refused: what it would change could not be checked" };
+          answer = { refused: { code: "policy_denied", message: "the write was refused: what it would change could not be checked" } };
         }
         // That waited. The run may have ended meanwhile.
         guard(path);
-        if (outside) deny(path, outside.message);
+        if ("refused" in answer) deny(path, answer.refused.message);
+        // Kept with the write: what is approved and later sent is this write to these targets.
+        const targets = "refused" in answer ? [] : answer.targets;
         plannedBytes += new TextEncoder().encode(argsJson).length;
         if (plannedBytes > CHANGE_SET_LIMITS.maxBytes) end("quota_exceeded", path, `the run's limit of ${CHANGE_SET_LIMITS.maxBytes} bytes of write arguments was reached`);
-        const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record) };
+        const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record), ...(targets.length > 0 ? { targets } : {}) };
         planned.push(write);
         return dryRunAnswer(write.index);
       }

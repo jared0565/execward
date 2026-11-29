@@ -26,11 +26,30 @@ export interface WriteCall {
   readonly args: unknown;
 }
 
+/** What the door found: the targets the call would change, all of them granted, or why it is refused. */
+export type DoorAnswer = { readonly targets: readonly string[] } | { readonly refused: ExecWardError };
+
 export interface WriteDoor {
-  /** Sends one checked write. Only src/broker/commit.ts calls it. */
-  readonly send: (call: WriteCall) => Promise<unknown>;
-  /** Why this call may not change what it would change, or `undefined` when it may. It never throws. */
-  readonly allowed: (call: WriteCall) => Promise<ExecWardError | undefined>;
+  /**
+   * Sends one checked write. Only src/broker/commit.ts calls it. `targets` are the ones kept
+   * with the write when it was recorded and found again just now: a connector that writes
+   * must send to those, and not to whatever a name in the arguments points at by then.
+   */
+  readonly send: (call: WriteCall & { readonly targets: readonly string[] }) => Promise<unknown>;
+  /**
+   * What this call would change, when the project may change all of it; otherwise why not.
+   * The targets come back sorted and without repeats, so two answers can be compared. It never
+   * throws.
+   */
+  readonly check: (call: WriteCall) => Promise<DoorAnswer>;
+}
+
+/** The most targets one write may have. A call that would change more is refused. */
+export const MAX_WRITE_TARGETS = 20;
+
+/** True when two lists of targets, each as a door gives them, name the same things. */
+export function sameTargets(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((target, at) => target === b[at]);
 }
 
 /**
@@ -45,7 +64,7 @@ export interface WriteGrant {
   readonly targets: readonly string[];
 }
 
-const refusal = (why: string): ExecWardError => ({ code: "policy_denied", message: `the write was refused: ${why}` });
+const refusal = (why: string): { readonly refused: ExecWardError } => ({ refused: { code: "policy_denied", message: `the write was refused: ${why}` } });
 
 /**
  * The door for one project's writes. `grant` is that project's, or `undefined` when
@@ -55,7 +74,7 @@ const refusal = (why: string): ExecWardError => ({ code: "policy_denied", messag
 export function grantedDoor(grant: WriteGrant | undefined, send: WriteDoor["send"], targetsOf: TargetsOf): WriteDoor {
   return {
     send,
-    async allowed(call) {
+    async check(call) {
       if (grant === undefined || grant.targets.length === 0) return refusal("this project has been given nothing to write to");
       let targets: readonly string[] | undefined;
       try {
@@ -63,11 +82,20 @@ export function grantedDoor(grant: WriteGrant | undefined, send: WriteDoor["send
       } catch {
         targets = undefined;
       }
-      if (!Array.isArray(targets) || targets.length === 0 || !targets.every((target) => typeof target === "string" && target !== "")) {
-        return refusal("what it would change could not be worked out");
+      if (!Array.isArray(targets) || targets.length === 0 || targets.length > MAX_WRITE_TARGETS) return refusal("what it would change could not be worked out");
+      // Each place in the list is looked at by its number. `every` passes over a place with
+      // nothing in it, so a list of the right length and nothing else would have been let
+      // through (review of the door for writes, finding F1, 2026-11-29).
+      const found = new Set<string>();
+      let outside = false;
+      for (let at = 0; at < targets.length; at += 1) {
+        const target: unknown = Object.hasOwn(targets, at) ? targets[at] : undefined;
+        if (typeof target !== "string" || target === "") return refusal("what it would change could not be worked out");
+        if (!grant.targets.includes(target)) outside = true;
+        found.add(target);
       }
-      if (!targets.every((target) => grant.targets.includes(target))) return refusal("it would change something outside what this project may write to");
-      return undefined;
+      if (outside) return refusal("it would change something outside what this project may write to");
+      return { targets: [...found].sort() };
     },
   };
 }
