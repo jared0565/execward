@@ -130,12 +130,31 @@ function repositoryNamed(repository: unknown): repository is string {
   return parts.length === 2 && parts.every((part) => /^[A-Za-z0-9._-]+$/.test(part) && !/^\.+$/.test(part));
 }
 
+/**
+ * What one part of a file path may hold: letters, digits, dot, dash, underscore,
+ * `@`, `+`, space, and round and square brackets. The brackets were added on
+ * 2026-11-29 (the project owner's choice): web projects name route files
+ * `[id]` and `(group)`, and without them no such project could be checked.
+ * Nothing else is let in: no backslash, quote, `$`, `*`, `~` or anything
+ * unprintable. A path is never put on a command line; it is still kept narrow.
+ */
+const PATH_PART = "[A-Za-z0-9._@+()\\[\\] -]+";
+const PLAIN_PATH = new RegExp(`^${PATH_PART}(/${PATH_PART})*$`);
+
+/**
+ * True for a file path a script may write and a check may be handed: relative,
+ * made of plain parts, with no part that is only dots (so no `.` or `..`) and
+ * none that starts or ends with a space. The one rule for the gate and for the
+ * runner (../checks/project-checks.ts).
+ */
+export function plainPath(path: unknown): path is string {
+  return typeof path === "string" && path.length <= 400 && PLAIN_PATH.test(path) && !path.split("/").some((part) => /^\.+$/.test(part) || part.trim() !== part);
+}
+
 /** Path to text, every path plain: no `..`, no leading slash, no backslash, nothing unprintable. */
 function filesNamed(files: unknown): files is Readonly<Record<string, string>> {
   if (typeof files !== "object" || files === null || Array.isArray(files)) return false;
-  return Object.entries(files).every(
-    ([path, text]) => typeof text === "string" && path.length <= 400 && /^[A-Za-z0-9._@+ -]+(\/[A-Za-z0-9._@+ -]+)*$/.test(path) && !path.split("/").some((part) => /^\.+$/.test(part) || part.trim() !== part),
-  );
+  return Object.entries(files).every(([path, text]) => typeof text === "string" && plainPath(path));
 }
 
 /**

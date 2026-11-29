@@ -15,7 +15,7 @@
  *  - Only a Node project is understood: a `package.json` with a `test` script.
  *  - Nothing a check prints is passed on. Only its name and pass or fail.
  */
-import type { CheckResult } from "../broker/code-writes";
+import { plainPath, type CheckResult } from "../broker/code-writes";
 
 export interface ExecResult {
   readonly exitCode: number;
@@ -69,17 +69,14 @@ export function registryRequest(method: string, address: string): string | undef
   return `https://${NPM_REGISTRY_HOST}${url.pathname}${url.search}`;
 }
 
-const PLAIN_PATH = /^[A-Za-z0-9._@+ -]+(\/[A-Za-z0-9._@+ -]+)*$/;
-
-/** True when every path is plain and the whole is within the size limits. */
+/** True when every path is plain (the gate's own rule, `plainPath`) and the whole is within the size limits. */
 export function projectFilesOk(files: unknown): files is Readonly<Record<string, string>> {
   if (typeof files !== "object" || files === null || Array.isArray(files)) return false;
   const entries = Object.entries(files);
   if (entries.length === 0 || entries.length > MAX_PROJECT_FILES) return false;
   let bytes = 0;
   for (const [path, text] of entries) {
-    if (typeof text !== "string" || path.length > 400 || !PLAIN_PATH.test(path)) return false;
-    if (path.split("/").some((part) => /^\.+$/.test(part) || part.trim() !== part)) return false;
+    if (typeof text !== "string" || !plainPath(path)) return false;
     bytes += text.length;
     if (bytes > MAX_PROJECT_BYTES) return false;
   }

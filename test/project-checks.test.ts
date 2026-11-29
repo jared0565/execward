@@ -114,6 +114,16 @@ describe("running a project's checks (FR-37, task 3.2.1)", () => {
     expect(projectFilesOk({ "a.js": "x".repeat(5 * 1024 * 1024 + 1) })).toBe(false);
     for (const path of ["", "a\\b.js", "a//b.js", "./a.js", "a/../b.js", "a\nb.js", " a.js", "a.js "]) expect(projectFilesOk({ [path]: "x" }), JSON.stringify(path)).toBe(false);
   });
+
+  it("takes the brackets web projects use in file names, and nothing else new (the owner's choice, 2026-11-29)", () => {
+    for (const path of ["app/[id]/page.js", "app/[...slug]/page.js", "app/[[...slug]]/page.js", "app/(shop)/cart/page.js", "app/@modal/(.)photo/[id]/page.js", "pages/[lang]/[id].test.js", "notes (old).md"]) {
+      expect(projectFilesOk({ [path]: "x" }), path).toBe(true);
+    }
+    // Brackets do not make a way out of the project folder, and no other sign came in with them.
+    for (const path of ["[id]/../a.js", "(..)/a.js/../../b","[id]/../../etc/passwd", "/[id]/a.js", "[id]//a.js", "[id]\\a.js", "a/[id] /b.js", "a/ [id]/b.js", "a${b}.js", "$(id).js", "a{b}.js", "a*b.js", "a?b.js", "a;b.js", "a|b.js", "a&b.js", "a<b.js", "a>b.js", "a`b`.js", "a'b.js", 'a"b.js', "~a.js", "a#b.js", "a%b.js", "a!b.js", "a=b.js", "a,b.js", "a:b.js", "a\tb.js", "a\u0000b.js"]) {
+      expect(projectFilesOk({ [path]: "x" }), JSON.stringify(path)).toBe(false);
+    }
+  });
 });
 
 describe("installing a project's dependencies, where the container can read the registry (task 3.2.1)", () => {
