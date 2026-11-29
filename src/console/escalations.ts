@@ -20,6 +20,7 @@ import type { ExecWardError } from "../contracts/errors";
 import type { CheckedFigure } from "../verify/cross-check";
 import { changeControl, ConsoleChangeError, requireOwner, type Principal } from "./console";
 import type { ControlStore } from "./control";
+import { HELD_ID_MIN_CHARS, type HeldFor } from "./held-writes";
 
 export type Trigger = "security_exception" | "definition_changed" | "tier2_action" | "cross_check_disagreement" | "repeated_failure" | "unusual_values" | "reviewer_check_failed";
 
@@ -226,6 +227,8 @@ export interface EscalationItem {
   readonly figures?: readonly CheckedFigure[];
   /** For a tier-2 action: the writes that wait, and later what became of them. */
   readonly changeSet?: HeldChangeSet;
+  /** Whose run the set was held for. Only that user may ask what became of it (FR-26, task 3.1.6). */
+  readonly heldFor?: HeldFor;
   readonly options: readonly EscalationOption[];
   readonly recommended: { readonly optionId: string; readonly rule: string };
   readonly safeAction: string;
@@ -286,6 +289,8 @@ export interface RaiseInput {
   readonly figures?: readonly CheckedFigure[];
   /** For `tier2_action`: the checked set and its hash. */
   readonly changeSet?: { readonly hash: string; readonly writes: readonly PlannedWrite[] };
+  /** For a held change set: the signed-in user whose run asked for it. */
+  readonly heldFor?: HeldFor;
 }
 
 /** Sends a held set the owner approved. It must re-run every check and never throw. */
@@ -354,8 +359,11 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
       const recommended = options.some((option) => option.id === suggested.optionId)
         ? suggested
         : { optionId: "reject", rule: "Reject, unless you have read every call shown and know where each one goes. ExecWard cannot tell that for you, and cannot save a draft yet." };
+      const id = deps.newId();
+      // FR-26: the ID of a held set is handed to the model, so it must not be one that can be guessed.
+      if (held !== undefined && id.length < HELD_ID_MIN_CHARS) throw new Error("a held change set needs a long random ID");
       const item: EscalationItem = {
-        id: deps.newId(),
+        id,
         trigger: input.trigger,
         project: input.project,
         createdAt: now,
@@ -366,6 +374,7 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         ...(input.report === undefined ? {} : { report: input.report }),
         ...(input.figures === undefined ? {} : { figures: input.figures }),
         ...(held === undefined ? {} : { changeSet: { hash: held.hash, writes: held.writes.map((write) => ({ ...write })) } }),
+        ...(held === undefined || input.heldFor === undefined ? {} : { heldFor: { user: input.heldFor.user } }),
         context,
         options,
         recommended,

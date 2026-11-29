@@ -139,6 +139,8 @@ export interface CodeToolDeps {
     readonly hash: string;
     readonly writes: readonly PlannedWrite[];
   }) => Promise<string>;
+  /** True where a script can ask what became of a held set (the broker's `heldWrites`). The model is then told how. */
+  readonly heldWritesCanBeAsked?: boolean;
   /**
    * The independent reviewer (FR-48). Asked only about a result that passed every
    * fixed check and came with criteria. Left out, a released result is `unreviewed`.
@@ -168,6 +170,10 @@ export const HELD_NOTICE =
 export function writesHeldNotice(planned: number): string {
   return `This script asked for ${planned} ${planned === 1 ? "write" : "writes"}, and at least one needs the owner's approval. Nothing has been written. The whole set is waiting in the owner's console, where the owner will read each call and approve or reject it. Do not run the script again to get round this; tell the user the writes are waiting for the owner.`;
 }
+
+/** How a model asks later what the owner decided (task 3.1.6). Sent only where the question can be answered. */
+export const HELD_ASK_NOTICE =
+  "To learn what the owner decided, run a script later that calls tools.execward_held_writes({ id }) with the escalation_id from this reply. It answers waiting, approved, rejected or expired, with counts. It answers only this signed-in caller, for this project, for seven days.";
 
 /** What is returned in place of content that was withheld (FR-36). */
 export function maskNotice(read: DataClass, allowed: DataClass): { masked: true; notice: string } {
@@ -778,7 +784,7 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
         if (outcome.status === "held") {
           if (heldAs !== undefined) {
             // The script's result is not handed over: it was written as if the writes had been made.
-            output = { status: "paused", escalation_id: heldAs, report: report([]), notices: [writesHeldNotice(planned.length)] };
+            output = { status: "paused", escalation_id: heldAs, report: report([]), notices: [writesHeldNotice(planned.length), ...(deps.heldWritesCanBeAsked === true ? [HELD_ASK_NOTICE] : [])] };
           } else {
             const error: ExecWardError = { code: "policy_denied", message: "the change set was dropped and nothing was written: it needs the owner's approval, which cannot be asked for here" };
             verification = "failed";

@@ -24,6 +24,14 @@ export const CHANGE_SET_LIMITS = {
   maxBytes: 256 * 1024,
 } as const;
 
+/**
+ * The one tool path the broker answers itself (task 3.1.6): a script calls
+ * `tools.execward_held_writes({ id })` to ask what became of a set of writes
+ * that was held for the owner. It reads nothing from any upstream tool, and no
+ * policy record can take this name over.
+ */
+export const HELD_WRITES_PATH = "execward_held_writes";
+
 /** One write a script asked for. Nothing has been sent. */
 export interface PlannedWrite {
   /** Its place in the set, from 1, in the order the script made the calls. */
