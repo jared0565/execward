@@ -47,6 +47,18 @@ export interface PlannedWrite {
    * is what is hashed and what is sent: the script keeps no hold on it.
    */
   readonly argsJson: string;
+  /**
+   * The tool's whole policy record when the call was checked (`policyFingerprint`).
+   * The call passed its checks under this policy: its allowed destinations, its
+   * data class, whether it may send data out. If any of it has changed by the
+   * time the set is to be sent, the checks no longer stand and the set is dropped.
+   */
+  readonly policy: string;
+}
+
+/** A policy record as one text, the same for the same record whatever order its fields are in. */
+export function policyFingerprint(record: PolicyRecord): string {
+  return canonicalJson(record);
 }
 
 /** What a script is handed in place of a write's result. Fixed words and a number. */
@@ -188,6 +200,10 @@ export function changeSetProblems(writes: readonly PlannedWrite[], current: Read
     } else if (record.definitionHash !== write.definitionHash) {
       problems.push({ code: "definition_changed", message: `the definition of "${write.path}" changed after the write was recorded` });
     } else if (record.tier !== write.tier || !scriptMayCall(record)) {
+      problems.push({ code: "policy_denied", message: `the policy for "${write.path}" changed after the write was recorded` });
+    } else if (typeof write.policy !== "string" || write.policy !== policyFingerprint(record)) {
+      // Anything else in the record: allowed destinations, data class, outbound, sensitive, quotas.
+      // The call's arguments were checked against the old values, so those checks no longer stand.
       problems.push({ code: "policy_denied", message: `the policy for "${write.path}" changed after the write was recorded` });
     }
     // The same call twice is far more often a loop that went wrong than something meant.

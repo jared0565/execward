@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { auditLog, memoryAuditStore } from "../src/audit/log";
 import { brokerHost, type Upstream } from "../src/broker/broker";
-import { changeSetHash, changeSetProblems, needsApproval, renderArguments, type PlannedWrite } from "../src/broker/change-set";
+import { changeSetHash, changeSetProblems, needsApproval, policyFingerprint, renderArguments, type PlannedWrite } from "../src/broker/change-set";
 import { commitChangeSet } from "../src/broker/commit";
 import { memoryProjectStore } from "../src/broker/exposure";
 import { memoryPolicyStore, pathOf, type PolicyStore } from "../src/broker/policy-store";
@@ -161,7 +161,7 @@ describe("a script's tier-2 write waits for the owner (FR-11, task 3.1.4)", () =
   });
 
   it("knows which sets need approval, and no longer calls a tier-2 write a fault in the set", () => {
-    const write = (tier: 1 | 2): PlannedWrite => ({ index: 1, path: "github_merge_pull_request", server: "github", tool: "merge_pull_request", tier, definitionHash: "a".repeat(64), argsJson: "{}" });
+    const write = (tier: 1 | 2): PlannedWrite => ({ index: 1, path: "github_merge_pull_request", server: "github", tool: "merge_pull_request", tier, definitionHash: "a".repeat(64), argsJson: "{}", policy: policyFingerprint(record("merge_pull_request", { tier: 2 })) });
     expect(needsApproval([write(1)])).toBe(false);
     expect(needsApproval([write(1), { ...write(2), index: 2 }])).toBe(true);
     expect(changeSetProblems([write(2)], new Map([["github_merge_pull_request", record("merge_pull_request", { tier: 2 })]]))).toEqual([]);
@@ -314,29 +314,37 @@ describe("an approval is bound to the exact calls (FR-30, task 3.1.5)", () => {
     expect(base.sent).toEqual([]);
   });
 
-  it("reads every check again at approval, however fresh or old the item is (FR-46)", async () => {
+  // One case per age, and a longer limit: each builds a dozen whole runs, which is slow on a busy machine.
+  it.each([
+    ["one minute old", MINUTE],
+    ["older than the 15 minutes an approval is good for", APPROVAL_VALID_MS + MINUTE],
+  ])("reads every check again at approval of an item %s (FR-46)", { timeout: 30_000 }, async (_label, age) => {
     const changes: [string, (w: ReturnType<typeof world>) => void, string][] = [
       ["the tool was re-pinned", (w) => void (w.state.records = w.state.records.map((entry) => (entry.tool === "merge_pull_request" ? { ...entry, definitionHash: "b".repeat(64) } : entry))), "definition_changed"],
       ["the tool's definition no longer matches its pin", (w) => void (w.state.definition = async () => Promise.reject(new DefinitionChangedError("github_merge_pull_request"))), "definition_changed"],
       ["the tool lost its policy record", (w) => void (w.state.records = w.state.records.filter((entry) => entry.tool !== "merge_pull_request")), "policy_denied"],
       ["the tool was made direct-only", (w) => void (w.state.records = w.state.records.map((entry) => (entry.tool === "merge_pull_request" ? { ...entry, callerRule: "direct" as const } : entry))), "policy_denied"],
+      // Model-review finding 02f1062407e1: the call's arguments were checked against the old values.
+      ["the tool's allowed destinations were narrowed", (w) => void (w.state.records = w.state.records.map((entry) => (entry.tool === "merge_pull_request" ? { ...entry, destinationAllowlist: ["api.example.org"] } : entry))), "policy_denied"],
+      ["the tool was marked as one that sends data out", (w) => void (w.state.records = w.state.records.map((entry) => (entry.tool === "merge_pull_request" ? { ...entry, outbound: true } : entry))), "policy_denied"],
+      ["the tool's data class was raised", (w) => void (w.state.records = w.state.records.map((entry) => (entry.tool === "merge_pull_request" ? { ...entry, dataClass: "confidential" as const } : entry))), "policy_denied"],
       ["the kill switch was thrown", (w) => void w.control.write({ ...w.control.current(), killed: true, version: 1 }, 0), "code_mode_off"],
       ["the project was paused", (w) => void w.control.write({ ...w.control.current(), pausedProjects: ["demo"], version: 1 }, 0), "code_mode_off"],
       ["the tool was blocked", (w) => void w.control.write({ ...w.control.current(), blockedTools: ["github_merge_pull_request"], version: 1 }, 0), "policy_denied"],
       ["Code Mode was switched off", (w) => void w.control.write({ ...w.control.current(), codeMode: false, version: 1 }, 0), "code_mode_off"],
     ];
-    for (const age of [MINUTE, APPROVAL_VALID_MS + MINUTE]) {
-      for (const [label, change, code] of changes) {
-        const w = world();
-        const { item, hash } = await w.heldRun([MERGE]);
-        change(w);
-        w.clock.now += age;
-        const resolved = await w.queue.resolve(w.owner(), item.id, "approve_as_shown", undefined, hash);
-        expect(resolved.changeSet?.result, label).toMatchObject({ status: "dropped", made: 0, errorCode: code });
-        expect(w.sent, label).toEqual([]);
-      }
+    for (const [label, change, code] of changes) {
+      const w = world();
+      const { item, hash } = await w.heldRun([MERGE]);
+      change(w);
+      w.clock.now += age;
+      const resolved = await w.queue.resolve(w.owner(), item.id, "approve_as_shown", undefined, hash);
+      expect(resolved.changeSet?.result, label).toMatchObject({ status: "dropped", made: 0, errorCode: code });
+      expect(w.sent, label).toEqual([]);
     }
-    // And with nothing changed, an old item is sent after the same checks.
+  });
+
+  it("sends an old item whose tools and switches are unchanged, after the same checks", async () => {
     const w = world();
     const { item, hash } = await w.heldRun([MERGE]);
     w.clock.now += 20 * HOUR;

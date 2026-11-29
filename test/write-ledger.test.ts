@@ -12,7 +12,7 @@ import { record } from "./fixtures/policy";
 const DEFINITION = { description: "test tool", inputSchema: { type: "object", additionalProperties: true } };
 const RECORDS = [record("create_issue", { tier: 1 }), record("add_label", { tier: 1 })];
 
-const write = (argsJson: string, path = "github_create_issue"): PlannedWrite => ({ index: 1, path, server: "github", tool: "create_issue", tier: 1, definitionHash: "a".repeat(64), argsJson });
+const write = (argsJson: string, path = "github_create_issue"): PlannedWrite => ({ index: 1, path, server: "github", tool: "create_issue", tier: 1, definitionHash: "a".repeat(64), argsJson, policy: "{}" });
 
 /** One shared store and clock, as production's copies of the Worker share one database. */
 function world() {
