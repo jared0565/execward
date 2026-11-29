@@ -14,7 +14,7 @@ import { GITHUB_READ_ONLY_TOOLS } from "../src/tools/github-inventory";
 import { record } from "./fixtures/policy";
 
 const DEFINITION = { description: "test tool", inputSchema: { type: "object", additionalProperties: true } };
-const RECORDS = [record("push_files", { tier: 1 }), record("create_issue", { tier: 1 }), record("open_pull_request", { tier: 2 })];
+const RECORDS = [record("push_files", { tier: 1, writesCode: true }), record("create_issue", { tier: 1 }), record("open_pull_request", { tier: 2 })];
 
 const text = (args: unknown, key: string): string | undefined => {
   const value = typeof args === "object" && args !== null ? (args as Record<string, unknown>)[key] : undefined;
@@ -191,7 +191,7 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
   });
 
   it("drops a code write where there is no gate: no gate, no code write", async () => {
-    const write: PlannedWrite = { index: 1, path: "github_push_files", server: "github", tool: "push_files", tier: 1, definitionHash: "a".repeat(64), argsJson: JSON.stringify({ repository: "acme/site", branch: "execward/x", files: {} }), policy: policyFingerprint(record("push_files", { tier: 1 })) };
+    const write: PlannedWrite = { index: 1, path: "github_push_files", server: "github", tool: "push_files", tier: 1, definitionHash: "a".repeat(64), argsJson: JSON.stringify({ repository: "acme/site", branch: "execward/x", files: {} }), policy: policyFingerprint(record("push_files", { tier: 1, writesCode: true })) };
     expect(await codeWriteProblem([write], undefined, RULES)).toMatchObject({ code: "policy_denied", message: expect.stringContaining("nothing here can run the project's tests first") });
     // Through the committer too, when the rule is the gate's own and the gate is then taken away.
     const store = memoryPolicyStore(RECORDS);
@@ -274,5 +274,51 @@ describe("what exists today", () => {
     expect(GITHUB_READ_ONLY_TOOLS.filter((tool) => tool.tier !== 0)).toEqual([]);
     // And none merges, pushes or deletes by name.
     expect(GITHUB_READ_ONLY_TOOLS.map((tool) => tool.tool).filter((name) => /merge|push|delete|create|update|write/.test(name))).toEqual([]);
+  });
+});
+
+describe("a tool that writes must say whether it writes code (contract 1.9.0, finding b15a66f20b7c)", () => {
+  const planned = (tool: string, overrides: Parameters<typeof record>[1], args: unknown = { title: "x" }): PlannedWrite => {
+    const policy = { ...record(tool, { tier: 1, ...overrides }) };
+    if (overrides && "writesCode" in overrides && overrides.writesCode === undefined) delete (policy as { writesCode?: boolean }).writesCode;
+    return { index: 1, path: `github_${tool}`, server: "github", tool, tier: 1, definitionHash: "a".repeat(64), argsJson: JSON.stringify(args), policy: policyFingerprint(policy) };
+  };
+  const gate: CodeWriteGate = { rules: RULES, defaultBranch: async () => "main", runChecks: async () => [{ name: "tests", passed: true }] };
+
+  it("drops a write from a tool whose record does not say, with or without a gate", async () => {
+    const write = planned("force_push", { writesCode: undefined });
+    expect(JSON.parse(write.policy)).not.toHaveProperty("writesCode");
+    for (const withGate of [gate, undefined]) {
+      expect(await codeWriteProblem([write], withGate, RULES)).toMatchObject({ code: "policy_denied", message: expect.stringContaining("does not say whether it writes code") });
+    }
+  });
+
+  it("drops a write from a tool marked as writing code that has no rule here", async () => {
+    // The case the finding named: a code-writing tool left off the list of rules.
+    expect(await codeWriteProblem([planned("force_push", { writesCode: true }, { repository: "acme/site", branch: "main", files: {} })], gate, RULES)).toMatchObject({ code: "policy_denied", message: expect.stringContaining("there is no rule here") });
+  });
+
+  it("lets through a write from a tool that says it does not write code", async () => {
+    expect(await codeWriteProblem([planned("create_issue", { writesCode: false })], gate, RULES)).toBeUndefined();
+  });
+
+  it("still checks a tool that has a rule, whatever its record says", async () => {
+    const lying = planned("push_files", { writesCode: false }, { repository: "acme/site", branch: "main", files: { "a.ts": "x" } });
+    expect(await codeWriteProblem([lying], gate, RULES)).toMatchObject({ code: "policy_denied" });
+  });
+
+  it("drops a write whose recorded policy cannot be read", async () => {
+    expect(await codeWriteProblem([{ ...planned("create_issue", { writesCode: false }), policy: "not json" }], gate, RULES)).toMatchObject({ code: "policy_denied" });
+  });
+
+  it("sends nothing, end to end, for a write tool whose record does not say", async () => {
+    const silent = { ...record("create_issue", { tier: 1 }) } as { writesCode?: boolean };
+    delete silent.writesCode;
+    let sent = 0;
+    const host = brokerHost({ store: memoryPolicyStore([silent]), upstream: async () => ((sent += 1), { ok: true }), definitionFor: async () => DEFINITION, writes: "record", ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-silent" }, () => 0), codeWrites: gate });
+    await host.callTool("github_create_issue", { title: "x" });
+    await host.close?.();
+    expect(await host.commitWrites()).toMatchObject({ status: "dropped", error: { code: "policy_denied" } });
+    expect(sent).toBe(0);
   });
 });

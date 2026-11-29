@@ -46,7 +46,7 @@ export async function codeGateRun(body: CodeGateRequest, runner: Pick<CheckRunne
     runChecks: changeChecker({ baseFiles: async () => base, run: (files) => runner.run(files) }),
   };
   const host = brokerHost({
-    store: memoryPolicyStore([record("push_files", { tier: 1 })]),
+    store: memoryPolicyStore([record("push_files", { tier: 1, writesCode: true })]),
     upstream: async () => {
       sent += 1;
       return { ok: true };

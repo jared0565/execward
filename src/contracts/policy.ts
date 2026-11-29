@@ -38,6 +38,13 @@ export const policyRecordSchema = z.strictObject({
    * Absent or empty allows nothing.
    */
   pathAllowlist: z.array(z.string().min(1)).optional(),
+  /**
+   * Whether the tool writes code to a repository (contract 1.9.0, FR-37). A tool
+   * that writes (tier 1 or 2) must say, one way or the other: a write from a tool
+   * whose record does not say is never sent. True, and the code-write gate must
+   * have a rule for the tool. Nothing reads it for a tool that only reads.
+   */
+  writesCode: z.boolean().optional(),
   /** Per-tool quotas. Omitted values fall back to the project quotas. */
   quotas: z.strictObject({
     callsPerRun: z.number().int().positive().optional(),
