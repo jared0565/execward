@@ -45,6 +45,14 @@ export const policyRecordSchema = z.strictObject({
    * have a rule for the tool. Nothing reads it for a tool that only reads.
    */
   writesCode: z.boolean().optional(),
+  /**
+   * How a write this tool made is undone, in plain words for the owner (contract
+   * 1.10.0, FR-6, task 3.1.3): "close the issue", "delete the branch". A tool
+   * that writes (tier 1 or 2) must say: a write from a tool whose record does not
+   * is never sent. It is logged with each write. Nothing reads it for a tool that
+   * only reads.
+   */
+  compensation: z.string().min(1).max(500).optional(),
   /** Per-tool quotas. Omitted values fall back to the project quotas. */
   quotas: z.strictObject({
     callsPerRun: z.number().int().positive().optional(),

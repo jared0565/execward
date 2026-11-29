@@ -311,7 +311,9 @@ describe("an approval is bound to the exact calls (FR-30, task 3.1.5)", () => {
     expect(seen).toEqual(["resolved"]);
     // A committer that threw may have sent something first, so this is not recorded as "nothing
     // was written" (review of the code for writes, third pass, finding F7).
-    expect(resolved.changeSet?.result).toMatchObject({ status: "stopped", made: 0, failedAt: 1, errorCode: "sandbox_fault" });
+    // Nor as stopped at any one write: it may have sent several (review of task 3.1.3, finding F7).
+    expect(resolved.changeSet?.result).toMatchObject({ status: "stopped", made: 0, errorCode: "sandbox_fault", unknown: true });
+    expect(resolved.changeSet?.result?.failedAt).toBeUndefined();
     expect(JSON.stringify(resolved)).not.toContain("secret detail");
     expect(base.sent).toEqual([]);
   });
@@ -461,6 +463,8 @@ describe("production does not record writes yet (task 3.1.3 turns it on)", () =>
       const serve = codeToolService({
         executor,
         requireKnownProject: false,
+        // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
+        writes: "off",
         policy: memoryPolicyStore(RECORDS),
         projects: memoryProjectStore([{ project: "demo", dataClass: "internal" }]),
         quotas: memoryQuotaStore(),

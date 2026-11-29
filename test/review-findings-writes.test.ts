@@ -18,8 +18,9 @@ import { memoryQuotaStore, type QuotaStore } from "../src/broker/quotas";
 import { quotaWriteLedger } from "../src/broker/write-ledger";
 import { runCodeTool, type RunHost } from "../src/code-tool/run";
 import type { Principal } from "../src/console/console";
-import { INITIAL_CONTROL_STATE, memoryControlStore } from "../src/console/control";
+import { callGate, INITIAL_CONTROL_STATE, memoryControlStore } from "../src/console/control";
 import { escalationQueue, memoryEscalationStore, type EscalationItem, type EscalationStore, type HeldSetCommitter } from "../src/console/escalations";
+import { heldWritesLookup } from "../src/console/held-writes";
 import { GITHUB_API, githubGetJson, MAX_GITHUB_REPLY_BYTES } from "../src/connectors/github";
 import type { PolicyRecord } from "../src/contracts/policy";
 import type { Executor } from "../src/executor";
@@ -667,5 +668,67 @@ describe("third pass F6: the size limit on a set is kept as each write is record
     expect(recorded).toBe(3);
     expect(refusal).toContain("quota_exceeded");
     expect(host.securityError?.()).toMatchObject({ code: "quota_exceeded" });
+  });
+});
+
+// The review of task 3.1.3 (docs/reviews/3.1.3-wiring-review.json). Its F8 is in d1-stores.test.ts.
+
+describe("wiring review F5: one reading of the switches answers all four questions", () => {
+  const ON = { ...INITIAL_CONTROL_STATE, codeMode: true };
+  /** A store that answers each read with the next state given, and counts the reads. */
+  const reading = (...states: (typeof ON)[]) => {
+    let reads = 0;
+    const store = { read: async () => states[Math.min(reads++, states.length - 1)] ?? ON, write: async () => false };
+    return { store, reads: () => reads };
+  };
+
+  it("reads once, so a kill that a second reading would have shown cannot be read and then ignored", async () => {
+    const { store, reads } = reading(ON, { ...ON, killed: true });
+    expect(await callGate(store, "work")("github_get_file")).toBeUndefined();
+    expect(reads()).toBe(1);
+    // The next call reads again, and is stopped.
+    expect(await callGate(store, "work")("github_get_file")).toMatchObject({ code: "code_mode_off" });
+  });
+
+  it("still answers each question from that one reading", async () => {
+    expect(await callGate(reading({ ...ON, killed: true }).store, "work")("t")).toMatchObject({ code: "code_mode_off" });
+    expect(await callGate(reading({ ...ON, codeMode: false }).store, "work")("t")).toMatchObject({ code: "code_mode_off" });
+    expect(await callGate(reading({ ...ON, pausedProjects: ["work"] }).store, "work")("t")).toMatchObject({ code: "code_mode_off" });
+    expect(await callGate(reading({ ...ON, pausedProjects: ["other"] }).store, "work")("t")).toBeUndefined();
+    expect(await callGate(reading({ ...ON, blockedTools: ["t"] }).store, "work")("t")).toMatchObject({ code: "policy_denied" });
+    expect(await callGate(reading({ ...ON, blockedTools: ["t"] }).store, "work")("u")).toBeUndefined();
+    const broken = { read: async () => Promise.reject(new Error("down")), write: async () => false };
+    expect(await callGate(broken, "work")("t")).toMatchObject({ code: "code_mode_off" });
+  });
+});
+
+describe("wiring review F7: a sender that broke is not said to have stopped at any one write", () => {
+  it("keeps no count and no place, and the lookup says what was sent is not known", async () => {
+    const store = memoryEscalationStore();
+    const clock = { now: START };
+    const sends: number[] = [];
+    const queue = escalationQueue({
+      store,
+      control: memoryControlStore({ ...INITIAL_CONTROL_STATE, codeMode: true }),
+      audit: auditLog(memoryAuditStore(), () => clock.now),
+      now: () => clock.now,
+      newId: () => "held1aBcDeFgHiJkLmNoPqRsT",
+      // It sends two writes and then breaks on something of its own.
+      commitHeldSet: async () => {
+        sends.push(1, 2);
+        throw new Error("broke after sending");
+      },
+    });
+    const hash = "c".repeat(64);
+    const writes = [planned('{"number":3}'), { ...planned('{"number":4}'), index: 2 }];
+    const item = await queue.raise({ trigger: "tier2_action", project: "demo", runId: "run-1", changeSet: { hash, writes }, heldFor: { user: "owner:1" }, context: { everyCheckPassed: true } });
+    const resolved = await queue.resolve({ kind: "owner", id: "owner:1", twoFactorAt: START - 1000 }, item.id, "approve_as_shown", undefined, hash);
+    expect(sends).toEqual([1, 2]);
+    expect(resolved.changeSet?.result).toMatchObject({ unknown: true, made: 0 });
+    expect(resolved.changeSet?.result?.failedAt).toBeUndefined();
+    const answer = await heldWritesLookup(store, () => clock.now)(item.id, { user: "owner:1", project: "demo" });
+    expect(answer).toMatchObject({ status: "approved", planned: 2, sent: "not_known" });
+    expect(JSON.stringify(answer)).not.toContain("failedAt");
+    expect(JSON.stringify(answer)).not.toContain("none after it");
   });
 });

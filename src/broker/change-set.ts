@@ -61,6 +61,19 @@ export function policyFingerprint(record: PolicyRecord): string {
   return canonicalJson(record);
 }
 
+/**
+ * How a kept write is undone, in the owner's words from the tool's policy record as it
+ * stood when the call was checked (contract 1.10.0). `undefined` when the record does not say.
+ */
+export function compensationOf(write: Pick<PlannedWrite, "policy">): string | undefined {
+  try {
+    const words = (JSON.parse(write.policy) as { compensation?: unknown } | null)?.compensation;
+    return typeof words === "string" && words.trim() !== "" ? words : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a script is handed in place of a write's result. Fixed words and a number. */
 export interface DryRunAnswer {
   readonly dryRun: true;
@@ -211,6 +224,10 @@ export function changeSetProblems(writes: readonly PlannedWrite[], current: Read
       // Anything else in the record: allowed destinations, data class, outbound, sensitive, quotas.
       // The call's arguments were checked against the old values, so those checks no longer stand.
       problems.push({ code: "policy_denied", message: `the policy for "${write.path}" changed after the write was recorded` });
+    } else if (compensationOf(write) === undefined) {
+      // FR-6, task 3.1.3: every write is logged with how it is undone. A tool whose record
+      // does not say cannot be logged that way, so its write is not sent.
+      problems.push({ code: "policy_denied", message: `the policy record for "${write.path}" does not say how its write is undone, so it cannot be sent` });
     }
     // The same call twice is far more often a loop that went wrong than something meant.
     const key = `${write.path}\n${write.argsJson}`;

@@ -183,7 +183,7 @@ function fixture(): Promise<{ backend: ToolBackend; pins: Pin[]; records: Policy
         sensitive: draft.sensitive,
         outbound: draft.outbound,
         // A tool that writes must say whether it writes code (contract 1.9.0). None of these does.
-        ...(draft.tier > 0 ? { writesCode: false } : {}),
+        ...(draft.tier > 0 ? { writesCode: false, compensation: "undo it by hand" } : {}),
         destinationAllowlist: [...draft.destinationAllowlist],
         quotas: { ...draft.quotas },
       });
@@ -243,6 +243,8 @@ async function databaseService(env: { LOADER: WorkerLoader; DB: D1Like }) {
     executor: dynamicWorkerExecutor(env.LOADER),
     // Chosen, not left out: a project with no record runs as `public` here.
     requireKnownProject: false,
+    // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
+    writes: "off",
     policy: d1PolicyStore(env.DB),
     projects: d1ProjectStore(db),
     quotas: d1QuotaStore(db),
@@ -591,7 +593,9 @@ export default {
       if (body.together) results.push(...(await Promise.all(body.ops.map(perform))));
       else for (const op of body.ops) results.push(await perform(op));
       const counters = body.noTables ? [] : (await db.prepare("SELECT id, total FROM quota_counters ORDER BY id").all<{ id: string; total: number }>()).results;
-      return Response.json({ results, counters });
+      // How many slot rows are left, whatever their age: a sweep is the only thing that removes one nobody asks about.
+      const slots = body.noTables ? [] : (await db.prepare("SELECT key FROM quota_slots ORDER BY key").all<{ key: string }>()).results.map((row) => row.key);
+      return Response.json({ results, counters, slots });
     }
     if (route === "/audit") {
       // The audit log on the local D1 database: write events, optionally try to tamper, then read back.

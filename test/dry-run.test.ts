@@ -400,7 +400,8 @@ describe("a run's writes at the code tool (FR-42; the test owed by task 3.1.1)",
     const kinds = store.entries.map((entry) => entry.kind);
     expect(kinds).toEqual(["run_started", "change_set_planned", "run_finished"]);
     const plannedEntry = JSON.parse(store.entries[1]?.content ?? "{}") as { hash: string; writes: unknown[] };
-    expect(plannedEntry.writes).toEqual([{ index: 1, path: "github_create_issue", tier: 1, definitionHash: "a".repeat(64), args: { title: "found by the script" } }]);
+    // FR-6: each write is logged with how it is undone, from the tool's policy record.
+    expect(plannedEntry.writes).toEqual([{ index: 1, path: "github_create_issue", tier: 1, definitionHash: "a".repeat(64), compensation: "undo create_issue by hand", args: { title: "found by the script" } }]);
     const finished = JSON.parse(store.entries[2]?.content ?? "{}") as { changeSet: { hash: string; outcome: string } };
     expect(finished.changeSet).toMatchObject({ planned: 1, outcome: "committed", hash: plannedEntry.hash });
   });

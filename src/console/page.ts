@@ -221,6 +221,7 @@ const sentAs = (sent) => {
   const made = sent.made + (sent.made === 1 ? " write was made" : " writes were made");
   const earlier = sent.alreadyMade > 0 ? " " + sent.alreadyMade + " had been made by an earlier run and " + (sent.alreadyMade === 1 ? "was" : "were") + " not repeated." : "";
   if (sent.status === "committed") return { text: "Approved and sent. " + made + "." + earlier };
+  if (sent.unknown === true) return { text: "Approved, but sending failed in a way that left no record of what was sent. Any of the writes may or may not have been made. Check each place a write was going before asking for any of it again.", bad: true };
   if (sent.status === "stopped") return { text: "Approved, but sending stopped at write " + sent.failedAt + ". " + made + " before it." + earlier + " That write may or may not have been made, and none after it was sent. Check where it was going before asking for it again.", bad: true };
   return { text: "Approved, but nothing was written: a check failed when the change set was read again" + (sent.errorCode ? " (" + sent.errorCode + ")" : "") + ". The audit log has the detail.", bad: true };
 };

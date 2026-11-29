@@ -39,6 +39,8 @@ export interface McpCaller {
    * (task 2.1.5). Without it each call is counted alone, which is only right for tests.
    */
   readonly attemptsFor?: (project: string) => Promise<AttemptGate>;
+  /** Who is signed in, as sign-in gave it (task 3.1.3). A held set of writes is held for this user. */
+  readonly user?: string;
   /**
    * Whether the named project has a record. When given, a call naming any other project
    * gets no stored count and no notices; the service must be one that refuses it.
@@ -96,7 +98,7 @@ export function mcpAdapter(deps: { readonly service: CodeToolService }): McpAdap
           const attempts = !known ? closedGate(UNKNOWN_PROJECT) : caller.attemptsFor === undefined ? attemptGate() : await caller.attemptsFor(input.project);
           // Read before the run, so the notice describes the settings this call met.
           const notices = known ? ((await caller.noticesFor?.(input.project).catch(() => [])) ?? []) : [];
-          const ran = await deps.service(input, { providerRoute: caller.providerRoute, attempts });
+          const ran = await deps.service(input, { providerRoute: caller.providerRoute, attempts, ...(caller.user === undefined ? {} : { user: caller.user }) });
           // A run may carry a notice of its own (a held result). Both are kept, within the contract's limit of eight.
           const output = notices.length === 0 ? ran : { ...ran, notices: [...(ran.notices ?? []), ...notices].slice(0, 8) };
           return {

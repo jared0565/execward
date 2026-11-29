@@ -210,6 +210,8 @@ describe("the code tool with every control in place", () => {
       executor,
       // Chosen, not left out: a project with no record runs as `public` here.
       requireKnownProject: false,
+      // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
+      writes: "off",
       policy: memoryPolicyStore([record("list_issues", { dataClass: "internal" }), record("get_file", { dataClass: "confidential", sensitive: true })]),
       projects: memoryProjectStore([
         { project: "work", dataClass: "internal" },

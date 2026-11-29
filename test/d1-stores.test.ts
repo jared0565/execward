@@ -28,6 +28,7 @@ type Result = { value: unknown } | { error: string };
 interface Reply {
   readonly results: Result[];
   readonly counters: { id: string; total: number }[];
+  readonly slots: string[];
 }
 type Op = [store: string, op: string, ...args: unknown[]];
 
@@ -81,6 +82,21 @@ describe("database-backed stores, on a local D1 database", { timeout: 30_000 }, 
         ["sweep", "counters", T + 2 * MINUTE],
       ]);
       expect(reply.counters.map((counter) => counter.id.split("@")[1]?.split(":")[0])).toEqual(["86400000"]);
+    });
+
+    it("sweeps slots past their time, which nothing else removes for a key nobody asks about again (review of task 3.1.3, finding F8)", async () => {
+      const reply = await stores([
+        // As the write ledger keeps them: one key per write, held for a window.
+        ["quota", "acquire", "write-sent:old", "run-1", 1, MINUTE, T],
+        ["quota", "acquire", "write-made:old", "run-1", 1, MINUTE, T],
+        ["quota", "acquire", "write-sent:new", "run-2", 1, 10 * MINUTE, T],
+        // Counted for nothing once past its time, but the row is still there.
+        ["quota", "held", "write-sent:old", T + 2 * MINUTE],
+        ["sweep", "counters", T + 2 * MINUTE],
+        ["quota", "held", "write-sent:new", T + 2 * MINUTE],
+      ]);
+      expect(values(reply)).toEqual([true, true, true, 0, null, 1]);
+      expect(reply.slots).toEqual(["write-sent:new"]);
     });
 
     it("fails, so that the caller refuses the run, when the table is missing", async () => {

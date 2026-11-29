@@ -200,6 +200,11 @@ export interface HeldSetResult {
   readonly alreadyMade: number;
   readonly failedAt?: number;
   readonly errorCode?: string;
+  /**
+   * The code that sends the set broke in a way that left no record of what was sent. Then
+   * nothing above says what was written: any of the writes may or may not have been made.
+   */
+  readonly unknown?: true;
 }
 
 /**
@@ -550,10 +555,14 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         // strength of the checks made when it was raised (FR-46).
         outcome = await commit({ project: item.project, runId: item.runId ?? `escalation-${item.id}`, hash: held.hash, writes: held.writes });
       } catch {
-        // A committer must not throw. One that did may have sent something first, so this is not
-        // recorded as "nothing was written": it is recorded as stopped at the first write, which
-        // reads as "may or may not have been made" (review finding F7 of the third pass, 2026-11-29).
-        outcome = { status: "stopped", hash: held.hash, done: [], failedAt: 1, error: { code: "sandbox_fault", message: "the change set could not be sent; whether anything was written is not known" } };
+        // A committer must not throw. One that did may have sent any number of writes first, so
+        // nothing is claimed: not "nothing was written", and not where it stopped (review finding
+        // F7 of the third pass, and F7 of the review of task 3.1.3, 2026-11-29).
+        const unknown: HeldSetResult = { status: "stopped", at: deps.now(), made: 0, alreadyMade: 0, errorCode: "sandbox_fault", unknown: true };
+        const unfinished: EscalationItem = { ...resolved, changeSet: { ...held, result: unknown } };
+        await deps.store.put(unfinished).catch(() => undefined);
+        await log("change_set_committed", unfinished, { by, changeSetHash: held.hash, planned: held.writes.length, outcome: "not_known", errorCode: "sandbox_fault" });
+        return unfinished;
       }
       // An approved set is never handed back as waiting: that would be an approval that did nothing.
       const status: HeldSetResult["status"] = outcome.status === "held" ? "dropped" : outcome.status;

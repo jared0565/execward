@@ -15,7 +15,8 @@ export function record(tool: string, overrides: Partial<PolicyRecord> = {}): Pol
     quotas: {},
     // A tool that writes must say whether it writes code (contract 1.9.0). The made-up
     // ones here do not, unless a test says otherwise.
-    ...((overrides.tier ?? 0) > 0 ? { writesCode: false } : {}),
+    // And how its write is undone (contract 1.10.0).
+    ...((overrides.tier ?? 0) > 0 ? { writesCode: false, compensation: `undo ${tool} by hand` } : {}),
     ...overrides,
   };
 }
