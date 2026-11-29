@@ -9,6 +9,7 @@
  * only what the tests write.
  */
 import { CheckRunner, RegistryOnly } from "./check-runner";
+import { codeGateRun, type CodeGateRequest } from "./code-gate-route";
 import harness from "./harness";
 
 // The Durable Object class the container is bound to (wrangler.deployed.jsonc), and the
@@ -44,6 +45,17 @@ export default {
       const runner = env.CHECK_RUNNER.getByName(crypto.randomUUID());
       const results = await runner.run(body.files, typeof body.stepSeconds === "number" ? body.stepSeconds : undefined);
       return Response.json({ results });
+    }
+    // Task 3.2.1: the code-write gate with the real runner behind it, on a made-up repository.
+    if (new URL(request.url).pathname === "/code-gate") {
+      if (request.method !== "POST" || !env.CHECK_RUNNER) return new Response("not found", { status: 404 });
+      let body: CodeGateRequest;
+      try {
+        body = (await request.json()) as CodeGateRequest;
+      } catch {
+        return new Response("bad request", { status: 400 });
+      }
+      return Response.json(await codeGateRun(body, env.CHECK_RUNNER.getByName(crypto.randomUUID())));
     }
     return harness.fetch(request, env);
   },
