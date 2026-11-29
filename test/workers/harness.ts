@@ -22,6 +22,7 @@ import { brokerHost } from "../../src/broker/broker";
 import { d1PolicyStore, memoryPolicyStore, putPolicyRecord, type D1Like } from "../../src/broker/policy-store";
 import { githubPinsAndPolicy, githubUpstream } from "../../src/connectors/github";
 import { appJwt } from "../../src/connectors/github-app";
+import { githubRepositoryReader } from "../../src/connectors/github-repository";
 import { outboundFetch } from "../../src/net/outbound";
 import { approve, registry, type Pin } from "../../src/registry/registry";
 import { githubFixtureBackend } from "../../src/eval/fixtures/github-backend";
@@ -120,6 +121,8 @@ interface GithubBody {
   readonly input?: unknown;
   readonly configured?: boolean;
   readonly writeProbe?: { readonly owner: string; readonly repo: string };
+  /** Task 3.2.1: read a real repository as the code-write gate would. Only counts and names come back. */
+  readonly repositoryRead?: { readonly repository: string; readonly branch: string; readonly file: string };
   readonly allowedDataClass?: DataClass;
 }
 
@@ -484,6 +487,39 @@ export default {
           headers: { accept: "application/vnd.github+json", authorization: `Bearer ${held}`, "user-agent": "execward" },
         });
         return Response.json({ status: response.status, readStatus: read.status });
+      }
+      if (body.repositoryRead) {
+        // Task 3.2.1: the repository reader against GitHub itself, through the guarded fetch.
+        // What it read stays here: the answer holds counts, names and yes-or-no facts.
+        const { repository, branch, file } = body.repositoryRead;
+        const reader = githubRepositoryReader({ token, fetch: outboundFetch() });
+        const held = token();
+        let reply: Record<string, unknown>;
+        try {
+          const defaultBranch = await reader.defaultBranch(repository);
+          const one = await reader.currentFile(repository, branch, file);
+          const files = await reader.baseFiles(repository, branch);
+          const names = Object.keys(files);
+          reply = {
+            read: true,
+            defaultBranch,
+            files: names.length,
+            chars: names.reduce((sum, name) => sum + (files[name]?.length ?? 0), 0),
+            fileFound: one !== undefined,
+            // The two reads are of one commit, so the file is the same in both.
+            sameInBoth: one !== undefined && files[file] === one,
+            packageName: (() => {
+              try {
+                return (JSON.parse(files["package.json"] ?? "") as { name?: unknown }).name;
+              } catch {
+                return undefined;
+              }
+            })(),
+          };
+        } catch (error) {
+          reply = { read: false, error: (error instanceof Error ? error.message : "unknown").slice(0, 200) };
+        }
+        return Response.json({ ...reply, credentialInReply: held ? JSON.stringify(reply).includes(held) : false });
       }
       const { pins, records } = await githubPinsAndPolicy();
       const pinned = registry({ pins, current: async (path) => pins.find((pin) => pin.path === path)?.definition });

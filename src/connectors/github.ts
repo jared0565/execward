@@ -182,7 +182,8 @@ export async function githubPinsAndPolicy(): Promise<{ readonly pins: Pin[]; rea
   return { pins, records };
 }
 
-function segment(value: unknown, name: string, slashes: "refuse" | "encode" = "refuse"): string {
+/** One part of a GitHub address, checked and encoded. Exported for the repository reader (./github-repository.ts). */
+export function segment(value: unknown, name: string, slashes: "refuse" | "encode" = "refuse"): string {
   const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
   const control = typeof text === "string" && [...text].some((char) => (char.codePointAt(0) ?? 0) < 0x20);
   if (typeof text !== "string" || text === "" || text === "." || text === ".." || control || /[\\?#%]/.test(text) || (slashes === "refuse" && text.includes("/"))) {
@@ -440,7 +441,8 @@ function shaped(value: unknown, shape: Shape): unknown {
   return out;
 }
 
-function decodeBase64(text: string): string | undefined {
+/** Text that GitHub sent as base64, or `undefined` when it is not text. Exported for the repository reader. */
+export function decodeBase64(text: string): string | undefined {
   try {
     const bytes = Uint8Array.from(atob(text.replace(/\s+/g, "")), (char) => char.charCodeAt(0));
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -450,48 +452,66 @@ function decodeBase64(text: string): string | undefined {
   }
 }
 
+/**
+ * One GET to GitHub's API, answered as the JSON it sent. Every request this
+ * project makes to GitHub with a credential goes through here, so the host, the
+ * method and the handling of the credential are decided in one place. A status
+ * that is not a success is thrown as an `UpstreamToolError` carrying the status.
+ */
+export async function githubGetJson(deps: GithubConnectorDeps, url: string): Promise<unknown> {
+  let origin = "";
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    // Not an address at all. Refused below.
+  }
+  // Whoever built the address, the credential goes to GitHub's API host and nowhere else.
+  if (origin !== GITHUB_API) throw new UpstreamToolError("the address is not on GitHub's API");
+  const token = await deps.token();
+  if (typeof token !== "string" || token === "") throw new UpstreamToolError("the GitHub connector has no credential");
+  // Nothing GitHub says may carry the credential back to the script.
+  const scrub = (text: string): string => text.split(token).join("[removed]");
+
+  let response: Response;
+  try {
+    response = await deps.fetch(url, {
+      method: "GET",
+      // A redirect is not followed: the credential goes to api.github.com and nowhere else.
+      redirect: "manual",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: `Bearer ${token}`,
+        "x-github-api-version": GITHUB_API_VERSION,
+        "user-agent": "execward",
+      },
+    });
+  } catch {
+    // The error's own text can hold the request. It is not passed on.
+    throw new UpstreamToolError("GitHub could not be reached");
+  }
+  if (response.status >= 300 && response.status < 400) throw new UpstreamToolError(`GitHub answered ${response.status}, a redirect, which is not followed`, response.status);
+
+  const body = await response.text();
+  if (body.length > MAX_GITHUB_REPLY_BYTES) throw new UpstreamToolError("GitHub's reply is larger than the connector reads");
+  let parsed: unknown;
+  try {
+    parsed = body === "" ? null : JSON.parse(body);
+  } catch {
+    throw new UpstreamToolError(`GitHub answered ${response.status} with something that is not JSON`, response.status);
+  }
+  if (!response.ok) {
+    const said = typeof parsed === "object" && parsed !== null && typeof (parsed as { message?: unknown }).message === "string" ? (parsed as { message: string }).message : "";
+    const limited = response.headers.get("x-ratelimit-remaining") === "0" ? " (rate limit reached)" : "";
+    throw new UpstreamToolError(scrub(`GitHub answered ${response.status}${limited}: ${said.slice(0, 200)}`), response.status);
+  }
+  return parsed;
+}
+
 /** The broker's `upstream` for tools whose server is "github". */
 export function githubUpstream(deps: GithubConnectorDeps): Upstream {
   return async ({ record, args }) => {
     if (record.server !== "github") throw new Error(`the GitHub connector was given a call for "${record.server}"`);
-    const url = githubRequestUrl(record.tool, args);
-    const token = await deps.token();
-    if (typeof token !== "string" || token === "") throw new UpstreamToolError("the GitHub connector has no credential");
-    // Nothing GitHub says may carry the credential back to the script.
-    const scrub = (text: string): string => text.split(token).join("[removed]");
-
-    let response: Response;
-    try {
-      response = await deps.fetch(url, {
-        method: "GET",
-        // A redirect is not followed: the credential goes to api.github.com and nowhere else.
-        redirect: "manual",
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "x-github-api-version": GITHUB_API_VERSION,
-          "user-agent": "execward",
-        },
-      });
-    } catch {
-      // The error's own text can hold the request. It is not passed on.
-      throw new UpstreamToolError("GitHub could not be reached");
-    }
-    if (response.status >= 300 && response.status < 400) throw new UpstreamToolError(`GitHub answered ${response.status}, a redirect, which is not followed`, response.status);
-
-    const body = await response.text();
-    if (body.length > MAX_GITHUB_REPLY_BYTES) throw new UpstreamToolError("GitHub's reply is larger than the connector reads");
-    let parsed: unknown;
-    try {
-      parsed = body === "" ? null : JSON.parse(body);
-    } catch {
-      throw new UpstreamToolError(`GitHub answered ${response.status} with something that is not JSON`, response.status);
-    }
-    if (!response.ok) {
-      const said = typeof parsed === "object" && parsed !== null && typeof (parsed as { message?: unknown }).message === "string" ? (parsed as { message: string }).message : "";
-      const limited = response.headers.get("x-ratelimit-remaining") === "0" ? " (rate limit reached)" : "";
-      throw new UpstreamToolError(scrub(`GitHub answered ${response.status}${limited}: ${said.slice(0, 200)}`), response.status);
-    }
+    const parsed = await githubGetJson(deps, githubRequestUrl(record.tool, args));
     if (record.tool === "get_file_contents" && typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const file = parsed as { type?: unknown; path?: unknown; sha?: unknown; size?: unknown; encoding?: unknown; content?: unknown };
       const text = file.encoding === "base64" && typeof file.content === "string" ? decodeBase64(file.content) : undefined;
