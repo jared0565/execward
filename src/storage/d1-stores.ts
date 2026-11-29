@@ -11,6 +11,7 @@
  * read back in one step, a slot is taken only if one is free, and the
  * switches are written only if nobody else wrote first.
  */
+import { dependencyList, storedDependencyList } from "../broker/dependency-list";
 import { checkClientChoice, checkProjectRecord, CLIENT_DATA_GATE, ProjectStoreError, type ClientChoice, type Gate, type ProjectRecord, type ProjectStore } from "../broker/exposure";
 import type { QuotaStore } from "../broker/quotas";
 import type { AttemptState, AttemptStore } from "../code-tool/stored-attempts";
@@ -216,7 +217,7 @@ export function d1AttemptStore(db: StateDatabase): AttemptStore {
 export function d1ProjectStore(db: StateDatabase): ProjectStore {
   return {
     async get(project) {
-      const row = await db.prepare("SELECT data_class, client_ai_use, client_limit FROM projects WHERE project = ?1").bind(project).first<ProjectRow>();
+      const row = await db.prepare("SELECT data_class, client_ai_use, client_limit, dependency_allowlist FROM projects WHERE project = ?1").bind(project).first<ProjectRow>();
       if (row === null) return undefined;
       return projectFromRow(project, row);
     },
@@ -227,22 +228,43 @@ interface ProjectRow {
   readonly data_class: string;
   readonly client_ai_use: string | null;
   readonly client_limit: string | null;
+  readonly dependency_allowlist: string | null;
 }
 
-/** A stored row as a record. Anything in it that is not understood is refused, so a run for it does not start. */
+/**
+ * A stored row as a record. A data class or client choice that is not understood is refused,
+ * so a run for it does not start. A dependency list that is not understood is an empty one:
+ * it allows nothing, and it is no reason to stop runs that write no code.
+ */
 function projectFromRow(project: string, row: ProjectRow): ProjectRecord {
   if (!DATA_CLASSES.includes(row.data_class as DataClass)) throw new ProjectStoreError("the project's record holds an unknown data class");
-  if (row.client_ai_use === null && row.client_limit === null) return { project, dataClass: row.data_class as DataClass };
+  const listed = storedDependencyList(row.dependency_allowlist);
+  const list = listed.length === 0 ? {} : { dependencyAllowlist: listed };
+  if (row.client_ai_use === null && row.client_limit === null) return { project, dataClass: row.data_class as DataClass, ...list };
   if (row.client_ai_use !== null && row.client_ai_use !== "off") throw new ProjectStoreError("the project's record holds an unknown client choice");
   if (row.client_limit !== null && !DATA_CLASSES.includes(row.client_limit as DataClass)) throw new ProjectStoreError("the project's record holds an unknown client limit");
   const clientChoice: ClientChoice = { aiUse: row.client_ai_use === "off" ? "off" : "on", ...(row.client_limit === null ? {} : { limit: row.client_limit as DataClass }) };
-  return { project, dataClass: row.data_class as DataClass, clientChoice };
+  return { project, dataClass: row.data_class as DataClass, clientChoice, ...list };
 }
 
 /** Every project with a record, by name. For the owner's console. */
 export async function listProjectRecords(db: StateDatabase): Promise<ProjectRecord[]> {
-  const { results } = await db.prepare("SELECT project, data_class, client_ai_use, client_limit FROM projects ORDER BY project").all<ProjectRow & { project: string }>();
+  const { results } = await db.prepare("SELECT project, data_class, client_ai_use, client_limit, dependency_allowlist FROM projects ORDER BY project").all<ProjectRow & { project: string }>();
   return results.map((row) => projectFromRow(row.project, row));
+}
+
+/**
+ * Records the dependencies a project's code changes may add. Only for a project that has a
+ * record: returns `false`, and changes nothing, when it has none. An empty list clears it.
+ * Nothing else in the record is touched.
+ */
+export async function setDependencyAllowlist(db: StateDatabase, project: string, names: readonly string[]): Promise<boolean> {
+  const list = dependencyList(names);
+  const row = await db
+    .prepare("UPDATE projects SET dependency_allowlist = ?2 WHERE project = ?1 RETURNING project")
+    .bind(project, list.length === 0 ? null : JSON.stringify(list))
+    .first<{ project: string }>();
+  return row !== null;
 }
 
 /**
