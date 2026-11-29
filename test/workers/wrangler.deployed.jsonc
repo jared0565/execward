@@ -17,6 +17,11 @@
 		"enabled": true
 	},
 	"worker_loaders": [{ "binding": "LOADER" }],
+	// Task 3.2.1: a container that runs a project's tests, on this test Worker only.
+	// It uses Cloudflare's managed image, chosen in check-runner.ts, so no image is built.
+	"containers": [{ "class_name": "CheckRunner", "scheduling_policy": "durable_object" }],
+	"durable_objects": { "bindings": [{ "name": "CHECK_RUNNER", "class_name": "CheckRunner" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["CheckRunner"] }],
 	// A database for the tests only. Tests drop and recreate its tables.
 	"d1_databases": [
 		{ "binding": "DB", "database_name": "execward-test", "database_id": "e0ec5608-b235-4059-816a-230d1be84317" }

@@ -8,7 +8,11 @@
  * is refused. It holds no credential but that one, and its database holds
  * only what the tests write.
  */
+import { CheckRunner } from "./check-runner";
 import harness from "./harness";
+
+// The Durable Object class the container is bound to (wrangler.deployed.jsonc).
+export { CheckRunner };
 
 type HarnessEnv = Parameters<typeof harness.fetch>[1];
 
@@ -20,12 +24,26 @@ async function digest(text: string): Promise<string> {
 }
 
 export default {
-  async fetch(request: Request, env: HarnessEnv & { TEST_SECRET?: string }): Promise<Response> {
+  async fetch(request: Request, env: HarnessEnv & { TEST_SECRET?: string; CHECK_RUNNER?: { getByName(name: string): Pick<CheckRunner, "run"> } }): Promise<Response> {
     const secret = env.TEST_SECRET;
     if (typeof secret !== "string" || secret.length < MIN_SECRET_CHARS) return new Response("not configured", { status: 503 });
     const offered = request.headers.get("authorization") ?? "";
     // Compared as digests, so the time taken says nothing about how much of the secret matched.
     if ((await digest(offered)) !== (await digest(`Bearer ${secret}`))) return new Response("refused", { status: 401 });
+    // Task 3.2.1: run a made-up project's checks in a real container. Behind the same secret as everything else.
+    if (new URL(request.url).pathname === "/checks") {
+      if (request.method !== "POST" || !env.CHECK_RUNNER) return new Response("not found", { status: 404 });
+      let body: { files?: unknown; stepSeconds?: unknown };
+      try {
+        body = (await request.json()) as { files?: unknown; stepSeconds?: unknown };
+      } catch {
+        return new Response("bad request", { status: 400 });
+      }
+      // A new object, and so a new container, for every run.
+      const runner = env.CHECK_RUNNER.getByName(crypto.randomUUID());
+      const results = await runner.run(body.files, typeof body.stepSeconds === "number" ? body.stepSeconds : undefined);
+      return Response.json({ results });
+    }
     return harness.fetch(request, env);
   },
 };
