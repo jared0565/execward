@@ -59,7 +59,7 @@ export async function codeGateRun(body: CodeGateRequest, runner: Pick<CheckRunne
         sent += 1;
         return { ok: true };
       },
-      allowed: async () => undefined,
+      check: async () => ({ targets: [] }),
     },
     ledger: quotaWriteLedger(memoryQuotaStore(), { project: "code-gate-test", runId: crypto.randomUUID() }, () => Date.now()),
     codeWrites: gate,
