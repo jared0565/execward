@@ -16,6 +16,7 @@ import type { ExecWardError } from "../contracts/errors";
 import type { PolicyRecord } from "../contracts/policy";
 import { DefinitionChangedError } from "../registry/definition";
 import { changeSetHash, changeSetProblems, needsApproval, type PlannedWrite } from "./change-set";
+import { codeWriteProblem, type CodeWriteGate } from "./code-writes";
 import type { WriteLedger } from "./write-ledger";
 
 /** One write that was sent and accepted. Nothing of the tool's answer is kept but its size. */
@@ -55,6 +56,11 @@ export interface CommitDeps {
   readonly control?: (path: string) => Promise<ExecWardError | undefined>;
   /** The record of writes already sent (FR-15). Without it nothing is committed. */
   readonly ledger?: WriteLedger;
+  /**
+   * The gate on writes that change code (FR-37, task 3.2.1). Without it a set with a
+   * code write in it is dropped.
+   */
+  readonly codeWrites?: CodeWriteGate;
 }
 
 /** The owner's approval of one set: the hash of the set they were shown (FR-30). */
@@ -102,6 +108,11 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
   } catch {
     return dropped("policy_denied", "the change set could not be hashed");
   }
+
+  // FR-37: a set that changes code is sent, or held for the owner, only once its branch is
+  // one ExecWard may write and the project's tests and linters have passed on the change.
+  const codeProblem = await codeWriteProblem(writes, deps.codeWrites);
+  if (codeProblem) return { status: "dropped", error: codeProblem };
 
   if (approval !== undefined) {
     // FR-30: only the set the owner was shown is sent. Anything else, however alike, is not.

@@ -24,6 +24,7 @@ import type { SandboxHost } from "../executor";
 import { DefinitionChangedError } from "../registry/definition";
 import { pathAllowed, urlAllowed } from "./allowlists";
 import { argumentsJson, CHANGE_SET_LIMITS, dryRunAnswer, HELD_WRITES_PATH, policyFingerprint, type PlannedWrite } from "./change-set";
+import type { CodeWriteGate } from "./code-writes";
 import { commitChangeSet, type CommitOutcome } from "./commit";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
@@ -164,6 +165,8 @@ export interface BrokerDeps {
    * must not throw. Left out, the path does not exist.
    */
   readonly heldWrites?: (id: unknown) => Promise<unknown>;
+  /** The gate on writes that change code (FR-37, task 3.2.1). Without it such a set is dropped. */
+  readonly codeWrites?: CodeWriteGate;
 }
 
 /** Builds the broker for one run. Never shared between runs. */
@@ -389,6 +392,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         definitionFor: deps.definitionFor,
         ...(deps.control ? { control: deps.control } : {}),
         ...(deps.ledger ? { ledger: deps.ledger } : {}),
+        ...(deps.codeWrites ? { codeWrites: deps.codeWrites } : {}),
       });
     },
 

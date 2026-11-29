@@ -223,7 +223,7 @@ Exit: in testing, no tier-2 action runs without approval and no write skips the 
 
 | ID | Task | Traces to | Depends on | Done when | Priority | Status |
 |---|---|---|---|---|---|---|
-| 3.2.1 | Land code writes only on a branch, after tests and linters pass in the sandbox | FR-37 | 3.1.2, 3.1.9 | A change with a failing test never reaches a branch; merging follows the project's normal CI | P1 | Not started |
+| 3.2.1 | Land code writes only on a branch, after tests and linters pass in the sandbox | FR-37 | 3.1.2, 3.1.9 | A change with a failing test never reaches a branch; merging follows the project's normal CI. 2026-11-29: the gate is built and tested with made-up tools (16 tests): a code write is sent only to a branch named `execward/...`, never the default branch, and only after the checks it is given report a pass; ExecWard never merges. Still owed: something that runs a real project's tests (a Cloudflare sandbox needs the Workers Paid plan; the choice is the owner's), and a real tool that writes code. Off in production. See docs/decisions/3.2.1-code-writes.md | P1 | In progress |
 | 3.2.2 | Block package installs, and allow new dependencies only from an allowlist | FR-37; Tier table | 3.2.1, 3.1.4 | An install from a script is refused; a new dependency escalates as tier 2 | P1 | Not started |
 
 ## Phase 4: Hardening
