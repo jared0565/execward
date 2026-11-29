@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { fakeToken } from "../src/adversarial/fixtures";
 import { auditLog, memoryAuditStore } from "../src/audit/log";
 import { brokerHost, type Upstream } from "../src/broker/broker";
-import type { PlannedWrite } from "../src/broker/change-set";
+import { CHANGE_SET_LIMITS, changeSetHash, changeSetProblems, policyFingerprint, type PlannedWrite } from "../src/broker/change-set";
 import { codeChanges, plainPath, type CodeWriteGate, type CodeWriteRule } from "../src/broker/code-writes";
 import { commitChangeSet } from "../src/broker/commit";
 import { memoryPolicyStore, pathOf, type PolicyStore } from "../src/broker/policy-store";
@@ -563,5 +563,109 @@ describe("second pass F9: an accepted mark does not outlive the sending it belon
     expect(await ledger("run-2").begin(write)).toBe("unknown");
     await first.unsent(write);
     expect(await ledger("run-3").begin(write)).toBe("new");
+  });
+});
+
+// The third pass (docs/reviews/G.10-writes-recheck-2.json). Its F4 is in output-hygiene.test.ts
+// and its F7 in approval.test.ts.
+
+describe("third pass F1: closing a security item does not end a pause the owner set by hand", () => {
+  function paused() {
+    let ids = 0;
+    const control = memoryControlStore({ ...INITIAL_CONTROL_STATE, codeMode: true, pausedProjects: ["work"] });
+    const queue = escalationQueue({ store: memoryEscalationStore(), control, audit: auditLog(memoryAuditStore(), () => START), now: () => START, newId: () => `item${++ids}aBcDeFgHiJkLmNoPqRsT` });
+    const owner: Principal = { kind: "owner", id: "owner:1", twoFactorAt: START - 1000 };
+    return { queue, control, owner };
+  }
+
+  it("leaves the project paused when it was paused before the item was raised", async () => {
+    const { queue, control, owner } = paused();
+    const item = await queue.raise({ trigger: "security_exception", project: "work", runId: "run-1" });
+    expect(item.ownerPaused).toBe(true);
+    await queue.resolve(owner, item.id, "false_positive", "nothing in it");
+    expect(control.current().pausedProjects).toEqual(["work"]);
+  });
+
+  it("carries that over to a second item raised while the first is open", async () => {
+    const { queue, control, owner } = paused();
+    const first = await queue.raise({ trigger: "security_exception", project: "work", runId: "run-1" });
+    const second = await queue.raise({ trigger: "security_exception", project: "work", runId: "run-2" });
+    expect(second.ownerPaused).toBe(true);
+    await queue.resolve(owner, first.id, "false_positive", "nothing");
+    await queue.resolve(owner, second.id, "false_positive", "nothing");
+    expect(control.current().pausedProjects).toEqual(["work"]);
+  });
+
+  it("does not mark an item whose own raising paused the project, nor a second one after it", async () => {
+    let ids = 0;
+    const control = memoryControlStore({ ...INITIAL_CONTROL_STATE, codeMode: true });
+    const queue = escalationQueue({ store: memoryEscalationStore(), control, audit: auditLog(memoryAuditStore(), () => START), now: () => START, newId: () => `item${++ids}aBcDeFgHiJkLmNoPqRsT` });
+    const first = await queue.raise({ trigger: "security_exception", project: "work", runId: "run-1" });
+    const second = await queue.raise({ trigger: "security_exception", project: "work", runId: "run-2" });
+    expect(first.ownerPaused).toBeUndefined();
+    expect(second.ownerPaused).toBeUndefined();
+  });
+});
+
+describe("third pass F2: an approval is bound to everything the owner is shown of a write", () => {
+  const rec = record("create_issue", { tier: 1 });
+  const write: PlannedWrite = { index: 1, path: pathOf(rec), server: rec.server, tool: rec.tool, tier: 1, definitionHash: rec.definitionHash, argsJson: '{"title":"a"}', policy: policyFingerprint(rec) };
+
+  it("gives a different hash when the server, the tool or the policy of a stored write is changed", async () => {
+    const base = await changeSetHash([write]);
+    expect(await changeSetHash([{ ...write }])).toBe(base);
+    expect(await changeSetHash([{ ...write, server: "other" }])).not.toBe(base);
+    expect(await changeSetHash([{ ...write, tool: "delete_branch" }])).not.toBe(base);
+    expect(await changeSetHash([{ ...write, policy: "{}" }])).not.toBe(base);
+  });
+
+  it("refuses a write that names a server or tool other than the one at its path", () => {
+    const current = new Map([[write.path, rec]]);
+    expect(changeSetProblems([write], current)).toEqual([]);
+    expect(changeSetProblems([{ ...write, tool: "delete_branch" }], current).map((problem) => problem.code)).toEqual(["policy_denied"]);
+    expect(changeSetProblems([{ ...write, server: "other" }], current).map((problem) => problem.code)).toEqual(["policy_denied"]);
+  });
+});
+
+describe("third pass F3: an allowlist refusal repeats no name the script chose", () => {
+  it("does not say which field held the address", async () => {
+    const host = brokerHost({
+      store: memoryPolicyStore([record("list_issues", { destinationAllowlist: ["api.github.com"] })]),
+      upstream: async () => ({ ok: true }),
+      // Any field name is allowed, and every value is an address: the name is the script's to choose.
+      definitionFor: async () => ({ description: "test tool", inputSchema: { type: "object", additionalProperties: { type: "string", format: "uri" } } }),
+    });
+    const refused = await host.callTool("github_list_issues", { "SENTINEL-chosen-by-the-script": "https://evil.example.org/" }).then(
+      () => "not refused",
+      (error: unknown) => String(error instanceof Error ? error.message : error),
+    );
+    expect(refused).toContain("policy_denied");
+    expect(refused).not.toContain("SENTINEL");
+    expect(JSON.stringify(host.securityError?.() ?? null)).not.toContain("SENTINEL");
+  });
+});
+
+describe("third pass F6: the size limit on a set is kept as each write is recorded", () => {
+  it("ends the run at the write that takes the set over the limit", async () => {
+    const host = brokerHost({
+      store: memoryPolicyStore([record("create_issue", { tier: 1 })]),
+      upstream: async () => ({ ok: true }),
+      definitionFor: async () => DEFINITION,
+      writes: "record",
+      ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START),
+    });
+    const each = Math.floor(CHANGE_SET_LIMITS.maxBytes / 4);
+    let recorded = 0;
+    let refusal = "";
+    for (let n = 0; n < 6 && refusal === ""; n++) {
+      await host.callTool("github_create_issue", { title: `${n}`, body: "x".repeat(each) }).then(
+        () => void (recorded += 1),
+        (error: unknown) => void (refusal = String(error instanceof Error ? error.message : error)),
+      );
+    }
+    // Three fit under the limit with their wrapping; the fourth takes it over.
+    expect(recorded).toBe(3);
+    expect(refusal).toContain("quota_exceeded");
+    expect(host.securityError?.()).toMatchObject({ code: "quota_exceeded" });
   });
 });

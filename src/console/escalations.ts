@@ -237,6 +237,11 @@ export interface EscalationItem {
   readonly expiresAt: number | null;
   /** The owner looked and chose to leave it as it is. The item stays open. */
   readonly acknowledgedAt?: number;
+  /**
+   * A security item only: the project was already paused, by the owner's own hand, when
+   * this item was raised. Closing the item then leaves the project paused.
+   */
+  readonly ownerPaused?: true;
   readonly resolution?: { readonly optionId: string; readonly by: string; readonly at: number; readonly reason?: string };
 }
 
@@ -402,10 +407,25 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
       };
 
       // The safe action comes first, before the item is even stored: it must not depend on the queue working.
+      let ownerPaused = false;
       if (input.trigger === "security_exception") {
-        await changeControl(system, { action: "pause_project", by: "execward", reason: `security exception ${item.id}`, project: input.project }, (state) =>
-          state.pausedProjects.includes(input.project) ? undefined : { ...state, pausedProjects: [...state.pausedProjects, input.project] },
-        );
+        let already = false;
+        await changeControl(system, { action: "pause_project", by: "execward", reason: `security exception ${item.id}`, project: input.project }, (state) => {
+          already = state.pausedProjects.includes(input.project);
+          return already ? undefined : { ...state, pausedProjects: [...state.pausedProjects, input.project] };
+        });
+        // The project was paused before this item paused it. If no open security item accounts
+        // for that pause, the owner set it by hand, and closing this item must not end it
+        // (review finding F1 of the third pass, 2026-11-29).
+        if (already) {
+          try {
+            const others = (await deps.store.all()).filter((other) => other.status === "open" && other.trigger === "security_exception" && other.project === input.project);
+            ownerPaused = others.length === 0 || others.some((other) => other.ownerPaused === true);
+          } catch {
+            // Not known whose pause it is. Then it is kept: the owner can end it from the switches.
+            ownerPaused = true;
+          }
+        }
       }
       const toolPath = context.toolPath;
       if (input.trigger === "definition_changed" && toolPath !== undefined) {
@@ -414,14 +434,15 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         );
       }
 
-      await deps.store.put(item);
-      await log("escalation_raised", item, { safeAction: item.safeAction, recommended: item.recommended.optionId });
+      const kept: EscalationItem = ownerPaused ? { ...item, ownerPaused: true } : item;
+      await deps.store.put(kept);
+      await log("escalation_raised", kept, { safeAction: kept.safeAction, recommended: kept.recommended.optionId });
       try {
-        await deps.onRaised?.(item);
+        await deps.onRaised?.(kept);
       } catch {
         // The item is in the queue whether or not anyone could be told.
       }
-      return item;
+      return kept;
     },
 
     async list(principal) {
@@ -466,7 +487,8 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
           // Every remaining choice ends the pause, unless another security exception for the
           // same project is still waiting: the pause is that one's too.
           const others = (await deps.store.all()).some((other) => other.id !== item.id && other.status === "open" && other.trigger === "security_exception" && other.project === item.project);
-          if (!others) {
+          // Nor is a pause the owner set by hand before this item was raised ended by closing it.
+          if (!others && item.ownerPaused !== true) {
             await changeControl(system, { ...change, action: "resume_project" }, (state) =>
               state.pausedProjects.includes(item.project) ? { ...state, pausedProjects: state.pausedProjects.filter((project) => project !== item.project) } : undefined,
             );
@@ -528,7 +550,10 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         // strength of the checks made when it was raised (FR-46).
         outcome = await commit({ project: item.project, runId: item.runId ?? `escalation-${item.id}`, hash: held.hash, writes: held.writes });
       } catch {
-        outcome = { status: "dropped", error: { code: "sandbox_fault", message: "the change set could not be sent" } };
+        // A committer must not throw. One that did may have sent something first, so this is not
+        // recorded as "nothing was written": it is recorded as stopped at the first write, which
+        // reads as "may or may not have been made" (review finding F7 of the third pass, 2026-11-29).
+        outcome = { status: "stopped", hash: held.hash, done: [], failedAt: 1, error: { code: "sandbox_fault", message: "the change set could not be sent; whether anything was written is not known" } };
       }
       // An approved set is never handed back as waiting: that would be an approval that did nothing.
       const status: HeldSetResult["status"] = outcome.status === "held" ? "dropped" : outcome.status;

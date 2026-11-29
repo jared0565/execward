@@ -108,8 +108,11 @@ describe("output hygiene: withholding what the project may not return (FR-36)", 
       expect(output).toMatchObject({
         status: "error",
         masked: true,
-        error: { code: kind, message: "the script failed; its message is withheld because the run read confidential data", line: 3 },
+        error: { code: kind, message: "the script failed; its message is withheld because the run read confidential data" },
       });
+      // The line number comes from the script's own error, so it is withheld with the words
+      // (review of the code for writes, third pass, finding F4).
+      expect(JSON.stringify(output)).not.toContain('"line"');
       expect(JSON.stringify(output)).not.toContain(SECRET);
     }
   });

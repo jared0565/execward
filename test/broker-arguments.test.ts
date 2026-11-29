@@ -223,9 +223,9 @@ describe("the broker checks arguments before a call goes out (FR-34)", () => {
   });
 
   it.each([
-    ["a path off the allowlist", { path: "src/secret.ts" }, 'the path in "path" is not on the tool\'s allowlist'],
-    ["a path that climbs out", { path: "docs/../.env" }, 'the path in "path" is not on the tool\'s allowlist'],
-    ["a URL off the allowlist", { path: "docs/a.md", mirror: "https://evil.example.org/c?d=secret-value" }, 'the URL in "mirror" is not on the tool\'s allowlist'],
+    ["a path off the allowlist", { path: "src/secret.ts" }, 'a path in the arguments is not on the tool\'s allowlist'],
+    ["a path that climbs out", { path: "docs/../.env" }, 'a path in the arguments is not on the tool\'s allowlist'],
+    ["a URL off the allowlist", { path: "docs/a.md", mirror: "https://evil.example.org/c?d=secret-value" }, 'a URL in the arguments is not on the tool\'s allowlist'],
   ])("refuses %s with policy_denied and ends the run", async (_label, args, reason) => {
     const { host, upstreamCalls } = setup(FILE_SCHEMA, { pathAllowlist: ["docs/"], destinationAllowlist: ["api.github.com"] });
     await expect(host.callTool("github_get_file", args)).rejects.toThrow(`policy_denied: ${reason}`);
