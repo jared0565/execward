@@ -105,7 +105,10 @@ async function sha256Hex(text: string): Promise<string> {
  */
 export function changeSetHash(writes: readonly PlannedWrite[]): Promise<string> {
   return sha256Hex(
-    canonicalJson(writes.map((write) => ({ index: write.index, path: write.path, tier: write.tier, definitionHash: write.definitionHash, argsJson: write.argsJson }))),
+    // Everything the owner is shown of a write, and the policy it was checked under, is in the
+    // hash: a stored write changed in any of them is no longer the set that was approved
+    // (review finding F2 of the third pass, 2026-11-29).
+    canonicalJson(writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, definitionHash: write.definitionHash, policy: write.policy, argsJson: write.argsJson }))),
   );
 }
 
@@ -197,6 +200,9 @@ export function changeSetProblems(writes: readonly PlannedWrite[], current: Read
     const record = current.get(write.path);
     if (record === undefined) {
       problems.push({ code: "policy_denied", message: `"${write.path}" no longer has a policy record` });
+    } else if (record.server !== write.server || record.tool !== write.tool) {
+      // The write is sent by its path. The server and tool it names are what the owner is shown.
+      problems.push({ code: "policy_denied", message: `write ${position + 1} names a tool that is not the one at "${write.path}"` });
     } else if (record.definitionHash !== write.definitionHash) {
       problems.push({ code: "definition_changed", message: `the definition of "${write.path}" changed after the write was recorded` });
     } else if (record.tier !== write.tier || !scriptMayCall(record)) {

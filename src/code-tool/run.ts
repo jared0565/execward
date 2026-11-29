@@ -659,7 +659,9 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
             : outcome.failure.kind === "assertion_failed"
               ? withCondition(outcome.failure.message, input.data.script, outcome.failure.line)
               : outcome.failure.message,
-        ...(outcome.failure.line === undefined ? {} : { line: outcome.failure.line }),
+        // The line comes from the script's own error, so a script chooses it. On a run whose
+        // content is withheld it is withheld too (review finding F4 of the third pass, 2026-11-29).
+        ...(outcome.failure.line === undefined || masked ? {} : { line: outcome.failure.line }),
       };
       output = { status: "error", error, ...logs, ...hygiene, report: report([error], outcome.failure.kind === "assertion_failed") };
     }

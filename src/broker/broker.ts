@@ -176,6 +176,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
   const flags: BrokerFlag[] = [];
   /** The change set: writes the script asked for, in order. Nothing in it has been sent. */
   const planned: PlannedWrite[] = [];
+  let plannedBytes = 0;
   const recording = deps.writes === "record";
   /** Set when the change set has been taken for committing. It is taken once. */
   let taken = false;
@@ -439,7 +440,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         const allowed =
           found.kind === "url" ? urlAllowed(found.value, record.destinationAllowlist) : pathAllowed(found.value, record.pathAllowlist ?? []);
         // Reaching outside the allowlist is a security refusal. The value itself is not repeated.
-        if (!allowed) deny(path, `the ${found.kind === "url" ? "URL" : "path"} in "${found.at}" is not on the tool's allowlist`);
+        if (!allowed) deny(path, `a ${found.kind === "url" ? "URL" : "path"} in the arguments is not on the tool's allowlist`);
       }
       // Every URL found above is already on the tool's list; this counts them.
       const destinations = checked.located.filter((found) => found.kind === "url").length;
@@ -467,8 +468,13 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         if (again.problems.length > 0) throw new Error(`schema_invalid: ${again.problems.slice(0, 3).join("; ")}`);
         for (const found of again.located) {
           const allowed = found.kind === "url" ? urlAllowed(found.value, record.destinationAllowlist) : pathAllowed(found.value, record.pathAllowlist ?? []);
-          if (!allowed) deny(path, `the ${found.kind === "url" ? "URL" : "path"} in "${found.at}" is not on the tool's allowlist`);
+          if (!allowed) deny(path, `a ${found.kind === "url" ? "URL" : "path"} in the arguments is not on the tool's allowlist`);
         }
+        // The set's size limit is kept as each write is recorded, not only when the set is checked
+        // at the end: a script cannot make the host hold more than the limit meanwhile
+        // (review finding F6 of the third pass, 2026-11-29).
+        plannedBytes += new TextEncoder().encode(argsJson).length;
+        if (plannedBytes > CHANGE_SET_LIMITS.maxBytes) end("quota_exceeded", path, `the run's limit of ${CHANGE_SET_LIMITS.maxBytes} bytes of write arguments was reached`);
         const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record) };
         planned.push(write);
         return dryRunAnswer(write.index);

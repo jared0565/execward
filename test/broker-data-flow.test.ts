@@ -100,7 +100,7 @@ describe("the data-flow rule (FR-29)", () => {
     it("still refuses a destination that is not listed", async () => {
       const { host } = setup(listed);
       await host.callTool("github_get_file", {});
-      await expect(host.callTool("github_web_search", { to: "https://evil.example.org/" })).rejects.toThrow("policy_denied: the URL in \"to\" is not on the tool's allowlist");
+      await expect(host.callTool("github_web_search", { to: "https://evil.example.org/" })).rejects.toThrow("policy_denied: a URL in the arguments is not on the tool's allowlist");
     });
   });
 });

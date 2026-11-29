@@ -309,7 +309,9 @@ describe("an approval is bound to the exact calls (FR-30, task 3.1.5)", () => {
     });
     const resolved = await queue.resolve(base.owner(), item.id, "approve_as_shown", undefined, hash);
     expect(seen).toEqual(["resolved"]);
-    expect(resolved.changeSet?.result).toMatchObject({ status: "dropped", made: 0, errorCode: "sandbox_fault" });
+    // A committer that threw may have sent something first, so this is not recorded as "nothing
+    // was written" (review of the code for writes, third pass, finding F7).
+    expect(resolved.changeSet?.result).toMatchObject({ status: "stopped", made: 0, failedAt: 1, errorCode: "sandbox_fault" });
     expect(JSON.stringify(resolved)).not.toContain("secret detail");
     expect(base.sent).toEqual([]);
   });

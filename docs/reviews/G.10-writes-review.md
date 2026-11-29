@@ -3,11 +3,12 @@
 Date: 2026-11-29. Task G.10 as split by the project owner that day
 (`docs/decisions/G.10-own-review.md`). Threats: a write the owner's rules do not allow,
 and the threats around the sandbox that the first two reviews covered.
-Status: **filed. Two passes, no critical finding in either. First pass: twelve
+Status: **filed. Three passes, no critical finding in any. First pass: twelve
 findings, all hold, nine fixed, three made conditions on a tool that writes code (no
 such tool exists). Second pass, on the fixes: all nine are present; ten more findings,
-all hold, six fixed, four recorded as limits. The second pass's fixes have not been
-reviewed by the other family.**
+all hold, six fixed, four recorded. Third pass, on those: all fifteen fixes are
+present; seven more findings, all hold, six fixed, one added to a condition. The third
+pass's fixes have not been reviewed by the other family.**
 
 This is a review by a model, read and acted on by the model that wrote the code. It is
 not the paid review by a person, which is still owed before the first paying client or
@@ -76,21 +77,23 @@ code that cannot run in production today.
 3. **Before a path allowlist is relied on for GitHub's file read (F10).** The path
    argument must be marked as a path and the definition pinned again.
 
-4. **Before the test runner is used on a repository above public (second pass, F4).**
-   Packages are fetched in one step, with no project code, and the tests run in a
-   fresh container with no network at all.
+4. **Before the test runner is used on a repository above public, or its pass is
+   relied on for a dependency (second pass F4, third pass F5).** Packages are worked
+   out and fetched in one step, with no project code, and checked against what was
+   approved. The tests then run in a fresh container with no network at all and the
+   packages read-only.
 
 Tier-1 tools that do not write code (an issue, a label) do not touch any of the four.
 
-Open and not a condition, from the second pass: 2-F5, 2-F6 and 2-F7, each recorded in
-its row above.
+Open and not a condition: 2-F5, 2-F6 and 2-F7 from the second pass, and the unfixed
+half of 3-F1 from the third, each recorded in its row.
 
 ## The second pass
 
 One more call the same day, `npx tsx scripts/sandbox-review.ts --cap 4 --writes
 --recheck`, given everything the first was, this record as it then stood, and the
 database stores. Its reply is in `G.10-writes-recheck.json`, unedited. Cost: $1.01.
-**Both passes together: $1.96 of the $5 approved.**
+**The first two passes together: $1.96 of the $5 approved.**
 
 **On the first pass's fixes:** it found each of the nine present. It called F2, F3, F4,
 F7, F8, F9 and F11 closed for what was reported, and F1 and F12 present but narrower
@@ -111,6 +114,26 @@ It again said it would keep writes off, and again called nothing critical.
 | 2-F8 | Medium | A held set was sent after approval even if the approval could not be written to the audit log | Holds | **Fixed.** The approval is written first. If it cannot be, nothing is sent and the approval is used up. A rejection still works without the log |
 | 2-F9 | Medium | The "accepted" mark lasted a day from when it was set, so it outlived the "sent" record it belonged to. A later sending of the same write could be read as accepted | Holds | **Fixed.** The mark lapses at the same moment as its "sent" record |
 | 2-F10 | Medium | In the sandbox, a failed assertion was recorded only after its message was turned into text, which runs the script's code; a call made from there still went out. And nothing looked for a failed assertion after the last thing written out | Holds. **Production code** | **Fixed.** The failure is recorded before any of the script's code runs, and looked for once more at the end |
+
+## The third pass
+
+The owner chose "One more pass (Recommended)" on 2026-11-29, capped at $2. One call,
+`npx tsx scripts/sandbox-review.ts --cap 2 --writes --recheck --out
+docs/reviews/G.10-writes-recheck-2.json`, given this record with the second pass in
+it. Its reply is in that file, unedited. Cost: $0.99. **All three passes: $2.95.**
+
+**On the earlier fixes:** it found all fifteen present. It again said it would keep
+writes off, and again called nothing critical.
+
+| # | Severity given | Finding | Verdict | What was done |
+|---|---|---|---|---|
+| 3-F1 | High | A project's pause is one switch shared by the owner and every security item. Closing a security item ended a pause the owner had set by hand before it. And an item is raised by pausing first and storing second, so a closing request can miss an item that is being raised | Holds. **Production code** | **Fixed** for the owner's own pause: an item raised on a project that was already paused by hand is marked, and closing it leaves the project paused. **Not fixed:** the moment between pausing and storing. Closing it needs each pause to carry its own reason; recorded |
+| 3-F2 | High | The hash an approval is bound to left out the server and tool names the owner is shown and the policy the write was checked under. A stored set changed in those would still match its approval | Holds. Needs someone able to change the stored queue, which a script cannot | **Fixed.** All three are in the hash, and a write naming a server or tool other than the one at its path is refused |
+| 3-F3 | High | A refusal for an address or path off the allowlist named the field it was found in. Where a tool lets the script choose field names, that name reached a reply whose content was being withheld | Holds. No production tool has such a schema | **Fixed.** The refusal no longer names the field |
+| 3-F4 | Medium | A withheld error still carried its line number, which comes from the script's own error and so is the script's to choose | Holds. **Production code** | **Fixed.** A withheld error has no line |
+| 3-F5 | High | The test container: the install's limits end when the install does. The project's own test and lint commands then run with npm and the registry open, so a pass does not show which packages were tested | Holds. Wider again than 2-F4 | **Not fixed.** Condition 4 below now says so: the packages are fetched and fixed before any project code runs, and the tests get them read-only |
+| 3-F6 | Medium | The 256 KB limit on a set was applied only when the script had ended, so the host held and hashed an oversized set first | Holds | **Fixed.** The limit is kept as each write is recorded; the write that takes the set over ends the run |
+| 3-F7 | Medium | If the code that sends an approved set threw an error, the queue recorded "nothing was written", though it could not know | Holds. No such code is joined up in production | **Fixed.** It is recorded as stopped at the first write, which reads as "may or may not have been made" |
 
 ## What the reviewer checked and found sound
 
@@ -138,6 +161,12 @@ this code touches them.
   end of a run (2-F10): no script was found that reaches it.
 - One existing test held the old order in place (the pause ended before the item was
   closed). It was changed, on purpose.
+- **Third pass:** 7 more tests in `test/review-findings-writes.test.ts` (37 in all),
+  and two existing tests changed to hold the new behaviour (3-F4 in
+  `test/output-hygiene.test.ts`, 3-F7 in `test/approval.test.ts`). **Shown to fail
+  without the fixes:** with the third pass's changes to `src` taken out, 8 tests
+  failed, at least one for each of the six fixes. Five more existing tests held the
+  old wording of an allowlist refusal and were changed, on purpose.
 - **Shown to fail without the fixes:** with the fixes taken out of `src` and the tests
   left in, 14 of the 21 failed. The 7 that passed are the ones that check what must
   still work (a set approved in time is sent, an unchanged tool is written to, a plain
@@ -146,10 +175,15 @@ this code touches them.
 
 ## Limits
 
-- **One model read the source twice.** It did not run anything. It was not given the
-  audit log, sign-in or the tests, and the database stores only on the second pass.
-- **The second pass's six fixes were not reviewed again.** Each pass so far has found
-  something in the fixes of the one before.
+- **One model read the source three times.** It did not run anything. It was not given
+  the audit log, sign-in or the tests, and the database stores only from the second
+  pass on.
+- **The third pass's six fixes were not reviewed again.** Every pass found something
+  new: twelve findings, then ten, then seven. None was critical. Nothing says a fourth
+  would find nothing.
+- A change to the set hash (3-F2) makes the hash of any set already held differ from
+  the one stored with it, so such a set could not be approved and would have to be
+  asked for again. None exists: writes have never been on.
 - **No real write tool exists**, so nothing here was reviewed against what GitHub does
   with a write.
 - F8 was fixed at the broker without finding out whether the sandbox can hand the

@@ -406,7 +406,7 @@ describe("the whole stack: code tool, Dynamic Worker, broker and policy table", 
     const { output, calls } = await brokered(`try { return await tools.github_get_file({ path: "docs/../.env" }); } catch { return "hidden"; }`, FILES);
     expect(output).toMatchObject({
       status: "error",
-      error: { code: "policy_denied", message: 'the call to "github_get_file" was refused: the path in "path" is not on the tool\'s allowlist' },
+      error: { code: "policy_denied", message: 'the call to "github_get_file" was refused: a path in the arguments is not on the tool\'s allowlist' },
     });
     expect(calls).toEqual([]);
   });
