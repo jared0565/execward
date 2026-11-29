@@ -164,7 +164,8 @@ describe("the escalation queue (FR-44)", () => {
     const resolved = await queue.resolve(owner(), item.id, "false_positive", "the tool was renamed; nothing was attempted");
     expect(resolved).toMatchObject({ status: "resolved", resolution: { optionId: "false_positive", by: "owner", reason: "the tool was renamed; nothing was attempted" } });
     expect(control.current().pausedProjects).toEqual([]);
-    expect(logged().at(-1)).toMatchObject({ kind: "escalation_resolved", optionId: "false_positive", recommended: "keep_paused" });
+    // The item is closed first and the pause ended after, so a request that lost the closing ends no pause.
+    expect(logged().slice(-2)).toMatchObject([{ kind: "escalation_resolved", optionId: "false_positive", recommended: "keep_paused" }, { kind: "console_change", action: "resume_project" }]);
   });
 
   it("blocks the tool and resumes the project when that is the choice", async () => {

@@ -458,6 +458,17 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         const argsJson = argumentsJson(args);
         // The script's own mistake, like any other bad argument.
         if (argsJson === undefined) throw new Error("schema_invalid: the arguments are not valid JSON data");
+        // What is kept, hashed and later sent is this text, so this text is what must pass. A value
+        // can pass the checks above as it arrived and read differently once written as JSON (a
+        // date becomes text, for one). The same checks are made again on the text as it will be
+        // sent (review finding F8, 2026-11-29).
+        const kept = JSON.parse(argsJson) as unknown;
+        const again = checkAgainstSchema(kept, definition.inputSchema);
+        if (again.problems.length > 0) throw new Error(`schema_invalid: ${again.problems.slice(0, 3).join("; ")}`);
+        for (const found of again.located) {
+          const allowed = found.kind === "url" ? urlAllowed(found.value, record.destinationAllowlist) : pathAllowed(found.value, record.pathAllowlist ?? []);
+          if (!allowed) deny(path, `the ${found.kind === "url" ? "URL" : "path"} in "${found.at}" is not on the tool's allowlist`);
+        }
         const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record) };
         planned.push(write);
         return dryRunAnswer(write.index);

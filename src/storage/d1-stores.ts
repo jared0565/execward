@@ -54,6 +54,12 @@ export function d1QuotaStore(db: StateDatabase): QuotaStore {
     async release(key, holder) {
       await db.prepare("DELETE FROM quota_slots WHERE key = ?1 AND holder = ?2").bind(key, holder).run();
     },
+    async held(key, now) {
+      // A read, and nothing else: a slot past its time is not counted and is left for `acquire` to clear.
+      const row = await db.prepare("SELECT COUNT(*) AS held FROM quota_slots WHERE key = ?1 AND expires_at > ?2").bind(key, now).first<{ held: number }>();
+      if (row === null) throw new Error("the slots could not be counted");
+      return row.held;
+    },
   };
 }
 
@@ -127,6 +133,11 @@ export function d1EscalationStore(db: StateDatabase): EscalationStore {
         .prepare("INSERT INTO escalations (id, status, created_at, item) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET status = excluded.status, item = excluded.item")
         .bind(item.id, item.status, item.createdAt, JSON.stringify(item))
         .run();
+    },
+    async close(item) {
+      // One statement: the row changes only if it is still open, and says whether it changed.
+      const row = await db.prepare("UPDATE escalations SET status = ?2, item = ?3 WHERE id = ?1 AND status = 'open' RETURNING id").bind(item.id, item.status, JSON.stringify(item)).first<{ id: string }>();
+      return row !== null;
     },
     async get(id) {
       const row = await db.prepare("SELECT item FROM escalations WHERE id = ?1").bind(id).first<{ item: string }>();
@@ -256,13 +267,21 @@ export async function listProjectRecords(db: StateDatabase): Promise<ProjectReco
 /**
  * Records the dependencies a project's code changes may add. Only for a project that has a
  * record: returns `false`, and changes nothing, when it has none. An empty list clears it.
- * Nothing else in the record is touched.
+ * Nothing else in the record is touched. With `expected`, it also changes nothing and
+ * returns `false` when the stored list is no longer that one (review finding F12, 2026-11-29).
  */
-export async function setDependencyAllowlist(db: StateDatabase, project: string, names: readonly string[]): Promise<boolean> {
+export async function setDependencyAllowlist(db: StateDatabase, project: string, names: readonly string[], expected?: readonly string[]): Promise<boolean> {
+  const stored = (list: readonly string[]): string | null => (list.length === 0 ? null : JSON.stringify(list));
   const list = dependencyList(names);
+  if (expected === undefined) {
+    const row = await db.prepare("UPDATE projects SET dependency_allowlist = ?2 WHERE project = ?1 RETURNING project").bind(project, stored(list)).first<{ project: string }>();
+    return row !== null;
+  }
+  // Written only if the list is still the one the change was worked out from, in one statement.
+  // `IS` and not `=`, so that an empty list (stored as nothing) is compared too.
   const row = await db
-    .prepare("UPDATE projects SET dependency_allowlist = ?2 WHERE project = ?1 RETURNING project")
-    .bind(project, list.length === 0 ? null : JSON.stringify(list))
+    .prepare("UPDATE projects SET dependency_allowlist = ?2 WHERE project = ?1 AND dependency_allowlist IS ?3 RETURNING project")
+    .bind(project, stored(list), stored(dependencyList(expected)))
     .first<{ project: string }>();
   return row !== null;
 }

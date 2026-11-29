@@ -575,7 +575,7 @@ export default {
         quota: d1QuotaStore(db) as never,
         control: d1ControlStore(db) as never,
         escalations: d1EscalationStore(db) as never,
-        projects: { ...d1ProjectStore(db), put: (record: never, gate: never) => putProjectRecord(db, record, gate), setChoice: (project: never, choice: never) => setClientChoice(db, project, choice), setDependencies: (project: never, names: never) => setDependencyAllowlist(db, project, names), list: () => listProjectRecords(db) } as never,
+        projects: { ...d1ProjectStore(db), put: (record: never, gate: never) => putProjectRecord(db, record, gate), setChoice: (project: never, choice: never) => setClientChoice(db, project, choice), setDependencies: (project: never, names: never, expected?: never) => setDependencyAllowlist(db, project, names, expected), list: () => listProjectRecords(db) } as never,
         sweep: { counters: (now: never) => sweepQuotaCounters(db, now) } as never,
         stats: d1StatsStore(db) as never,
       };

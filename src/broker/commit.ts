@@ -90,24 +90,32 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
   if (!ledger) return dropped("policy_denied", "no record of earlier writes is kept, so a write could be repeated");
 
   // Each tool's record and definition as they stand now, not as they stood when the call was recorded.
-  const current = new Map<string, PolicyRecord | undefined>();
-  try {
-    for (const path of new Set(writes.map((write) => write.path))) current.set(path, await deps.store.get(path));
-  } catch {
-    return dropped("policy_denied", "the policy table is unavailable");
-  }
-  const problems = changeSetProblems(writes, current);
-  const first = problems[0];
-  if (first) return dropped(first.code, problems.slice(0, 3).map((problem) => problem.message).join("; "));
-  for (const [path, record] of current) {
-    if (record === undefined) return dropped("policy_denied", `"${path}" no longer has a policy record`);
+  let current = new Map<string, PolicyRecord | undefined>();
+  /** Reads every record and definition afresh and checks the set against them. A dropped outcome, or nothing. */
+  const readPolicy = async (): Promise<CommitOutcome | undefined> => {
+    const read = new Map<string, PolicyRecord | undefined>();
     try {
-      if ((await deps.definitionFor(record)) === undefined) return dropped("policy_denied", `"${path}" has no definition`);
-    } catch (cause) {
-      if (cause instanceof DefinitionChangedError) return dropped("definition_changed", `the definition of "${path}" no longer matches its pin`);
-      return dropped("policy_denied", `the definition of "${path}" is unavailable`);
+      for (const path of new Set(writes.map((write) => write.path))) read.set(path, await deps.store.get(path));
+    } catch {
+      return dropped("policy_denied", "the policy table is unavailable");
     }
-  }
+    const problems = changeSetProblems(writes, read);
+    const first = problems[0];
+    if (first) return dropped(first.code, problems.slice(0, 3).map((problem) => problem.message).join("; "));
+    for (const [path, record] of read) {
+      if (record === undefined) return dropped("policy_denied", `"${path}" no longer has a policy record`);
+      try {
+        if ((await deps.definitionFor(record)) === undefined) return dropped("policy_denied", `"${path}" has no definition`);
+      } catch (cause) {
+        if (cause instanceof DefinitionChangedError) return dropped("definition_changed", `the definition of "${path}" no longer matches its pin`);
+        return dropped("policy_denied", `the definition of "${path}" is unavailable`);
+      }
+    }
+    current = read;
+    return undefined;
+  };
+  const refusedFirst = await readPolicy();
+  if (refusedFirst) return refusedFirst;
   let hash: string;
   try {
     hash = await changeSetHash(writes);
@@ -119,6 +127,13 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
   // one ExecWard may write and the project's tests and linters have passed on the change.
   const code = await checkCodeWrites(writes, deps.codeWrites);
   if (code.problem) return { status: "dropped", error: code.problem };
+  // Running a project's tests can take minutes. A tool's record or definition changed in that
+  // time must not be missed, so both are read again before anything is sent or held
+  // (review finding F7, 2026-11-29).
+  if (code.checked) {
+    const refusedLater = await readPolicy();
+    if (refusedLater) return refusedLater;
+  }
 
   if (approval !== undefined) {
     // FR-30: only the set the owner was shown is sent. Anything else, however alike, is not.
@@ -162,6 +177,21 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
         code: "upstream_error",
         message: `write ${write.index} of ${writes.length}, to "${write.path}", was not sent: an earlier run sent this same write and got no answer, so it may already have been made. It is not sent again for a day. Read the current state before deciding what to write`,
       });
+    }
+    // Asking the ledger waits on the database. A switch thrown during that wait must still stop
+    // this write, so the switches are asked again at the last moment, and the ledger is told
+    // the write was not sent after all (review finding F2 of the second pass, 2026-11-29).
+    if (deps.control) {
+      let off: ExecWardError | undefined;
+      try {
+        off = await deps.control(write.path);
+      } catch {
+        off = { code: "code_mode_off", message: "the control state is unavailable, so nothing more is written" };
+      }
+      if (off) {
+        await ledger.unsent(write).catch(() => undefined);
+        return stopped({ code: off.code === "code_mode_off" ? "code_mode_off" : "policy_denied", message: `write ${write.index} of ${writes.length} was not made: ${off.message}` });
+      }
     }
     let result: unknown;
     try {

@@ -19,6 +19,7 @@ import type { PolicyRecord } from "../contracts/policy";
 import { approve, type Pin } from "../registry/registry";
 import type { ToolDefinitionRecord } from "../registry/definition";
 import { GITHUB_READ_ONLY_TOOLS } from "../tools/github-inventory";
+import { textWithin } from "../verify/model-access";
 
 export const GITHUB_API = "https://api.github.com";
 export const GITHUB_API_VERSION = "2022-11-28";
@@ -491,8 +492,15 @@ export async function githubGetJson(deps: GithubConnectorDeps, url: string): Pro
   }
   if (response.status >= 300 && response.status < 400) throw new UpstreamToolError(`GitHub answered ${response.status}, a redirect, which is not followed`, response.status);
 
-  const body = await response.text();
-  if (body.length > MAX_GITHUB_REPLY_BYTES) throw new UpstreamToolError("GitHub's reply is larger than the connector reads");
+  // Read a piece at a time and counted in bytes: a reply over the limit is dropped as soon as it
+  // is over, not after all of it has been taken into memory (review finding F11, 2026-11-29).
+  let body: string | undefined;
+  try {
+    body = await textWithin(response, MAX_GITHUB_REPLY_BYTES);
+  } catch {
+    throw new UpstreamToolError("GitHub's reply could not be read");
+  }
+  if (body === undefined) throw new UpstreamToolError("GitHub's reply is larger than the connector reads");
   let parsed: unknown;
   try {
     parsed = body === "" ? null : JSON.parse(body);

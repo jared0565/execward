@@ -118,6 +118,21 @@ describe("database-backed stores, on a local D1 database", { timeout: 30_000 }, 
       const reply = await stores(ops, { together: true });
       expect(values(reply).filter((taken) => taken === true).length).toBe(3);
     });
+
+    it("counts the slots held without taking, freeing or clearing one (review finding F3 of 2026-11-29)", async () => {
+      const reply = await stores([
+        ["quota", "held", "write-made:k", T],
+        ["quota", "acquire", "write-made:k", "run-1", 1, MINUTE, T],
+        ["quota", "held", "write-made:k", T],
+        ["quota", "held", "write-made:k", T],
+        // Reading did not take the slot: a second holder is still refused, and the first still holds it.
+        ["quota", "acquire", "write-made:k", "run-2", 1, MINUTE, T],
+        ["quota", "held", "write-made:other", T],
+        // Past its time it is not counted.
+        ["quota", "held", "write-made:k", T + MINUTE],
+      ]);
+      expect(values(reply)).toEqual([0, true, 1, 1, false, 0, 0]);
+    });
   });
 
   describe("the owner's switches (FR-16, FR-27)", () => {
@@ -196,6 +211,20 @@ describe("database-backed stores, on a local D1 database", { timeout: 30_000 }, 
       const reply = await stores([["escalations", "put", newer], ["escalations", "put", older], ["escalations", "put", resolved], ["escalations", "all"]]);
       expect(values(reply)[3]).toEqual([resolved, newer]);
     });
+
+    it("closes an item only while it is open, and lets one of several requests at once do it (review finding F2 of 2026-11-29)", async () => {
+      const open = item("cccccccccccccccccccc", T);
+      const rejected: EscalationItem = { ...open, status: "resolved", resolution: { optionId: "reject", by: "owner", at: T + 1 } };
+      const expired: EscalationItem = { ...open, status: "expired" };
+      const reply = await stores([["escalations", "close", rejected], ["escalations", "put", open], ["escalations", "close", rejected], ["escalations", "close", expired], ["escalations", "get", open.id]]);
+      // No such item: nothing is made. Then the first close wins and the second changes nothing.
+      expect(values(reply)).toEqual([false, null, true, false, rejected]);
+
+      const several: Op[] = Array.from({ length: 6 }, (_, n) => ["escalations", "close", { ...open, status: "resolved", resolution: { optionId: n % 2 === 0 ? "approve_as_shown" : "reject", by: "owner", at: T + n } }]);
+      // Each call starts from empty tables, so the open item is put there as the call begins.
+      const together = await stores(several, { together: true, rawSql: [`INSERT INTO escalations (id, status, created_at, item) VALUES ('${open.id}', 'open', ${T}, '{}')`] });
+      expect(values(together).filter((won) => won === true).length).toBe(1);
+    });
   });
 
   describe("project records (FR-32)", () => {
@@ -270,6 +299,23 @@ describe("database-backed stores, on a local D1 database", { timeout: 30_000 }, 
         true,
         { project: "acme", dataClass: "internal" },
       ]);
+    });
+
+    it("replaces a list only if it is still the one the change was worked out from (review finding F12 of 2026-11-29)", async () => {
+      const reply = await stores([
+        ["projects", "put", { project: "acme", dataClass: "internal" }],
+        // From no list, expecting no list.
+        ["projects", "setDependencies", "acme", ["zod", "left-pad"], []],
+        // A request built on the older, longer list would put "left-pad" back after it was taken off.
+        ["projects", "setDependencies", "acme", ["zod"], ["left-pad", "zod"]],
+        ["projects", "setDependencies", "acme", ["left-pad"], ["left-pad", "zod"]],
+        ["projects", "get", "acme"],
+        // And one built on "no list" does not overwrite a list made since.
+        ["projects", "setDependencies", "acme", ["evil"], []],
+        ["projects", "setDependencies", "acme", [], ["zod"]],
+        ["projects", "get", "acme"],
+      ]);
+      expect(values(reply)).toEqual([null, true, true, false, { project: "acme", dataClass: "internal", dependencyAllowlist: ["npm:zod"] }, false, true, { project: "acme", dataClass: "internal" }]);
     });
 
     it("reads a stored list it does not understand as no list, and still reads the project", async () => {

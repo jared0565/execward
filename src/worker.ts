@@ -68,7 +68,7 @@ export async function handle(request: Request, env: Env, access: AccessContext |
   // What each project's client has asked for. The owner records it; the service enforces it.
   const choices = clientChoices({ store: { get: (project) => d1ProjectStore(db).get(project), list: () => listProjectRecords(db), setChoice: (project, choice) => setClientChoice(db, project, choice) }, audit, now });
   // The packages each project's code changes may add. Nothing reads the list yet: no tool writes code.
-  const lists = dependencyLists({ store: { get: (project) => d1ProjectStore(db).get(project), setDependencyAllowlist: (project, names) => setDependencyAllowlist(db, project, names) }, audit, now });
+  const lists = dependencyLists({ store: { get: (project) => d1ProjectStore(db).get(project), setDependencyAllowlist: (project, names, expected) => setDependencyAllowlist(db, project, names, expected) }, audit, now });
   return (await consoleResponse(request, { console: console_, queue, ...(mailer === undefined ? {} : { mailer }), githubWriteCheck: writeCheck, clientChoices: choices, dependencyLists: lists, netSaving: () => quotaNetSavingStore(d1QuotaStore(db)).report(now()), stats: () => statsReport(d1StatsStore(db), now()), principal, nonce })) ?? handleRequest(request);
 }
 

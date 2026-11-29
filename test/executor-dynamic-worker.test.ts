@@ -134,6 +134,16 @@ return total;`);
     expect(failure(reply).message).toContain("late failure");
   });
 
+  // Found by the review of the code for writes (task G.10, second pass, finding F10): the
+  // failure was recorded only after the message had been turned into text, which runs the
+  // script's own code, so a call made from there still left the sandbox.
+  it("lets no call out from the code that turns a failed assertion's message into text", async () => {
+    const reply = await run(`try { assert(false, { toString() { try { tools.test_echo({ during: true }); } catch {} return "said so"; } }); } catch {}\nreturn "carried on";`);
+    expect(reply.outcome).toMatchObject({ status: "failed", failure: { kind: "assertion_failed" } });
+    expect(failure(reply).message).toContain("said so");
+    expect(reply.calls).toEqual([]);
+  });
+
   it("records a failed assertion even when its message cannot be turned into text", async () => {
     const reply = await run(`try { assert(false, { toString() { throw new Error("no message for you"); } }); } catch {}\nreturn "carried on";`);
     expect(reply.outcome).toMatchObject({ status: "failed", failure: { kind: "assertion_failed" } });

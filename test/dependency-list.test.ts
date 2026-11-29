@@ -69,15 +69,21 @@ function memoryStore(initial: readonly ProjectRecord[]) {
     get: async (project: string) => byName.get(project),
     list: async () => [...byName.values()].sort((a, b) => a.project.localeCompare(b.project)),
     setChoice: async (...given: [project: string, choice: ClientChoice | undefined]) => given.length < 0,
-    setDependencyAllowlist: async (project: string, names: readonly string[]) => {
+    /** Set by a test to change the list between a request's read and its write. */
+    beforeWrite: undefined as (() => void) | undefined,
+    setDependencyAllowlist: async (project: string, names: readonly string[], expected: readonly string[]) => {
+      store.beforeWrite?.();
+      store.beforeWrite = undefined;
       const found = byName.get(project);
       if (found === undefined) return false;
+      // As the database does it: written only if the list is still the one expected.
+      if (JSON.stringify(found.dependencyAllowlist ?? []) !== JSON.stringify(expected)) return false;
       store.writes++;
       byName.set(project, { project, dataClass: found.dataClass, ...(found.clientChoice === undefined ? {} : { clientChoice: found.clientChoice }), ...(names.length === 0 ? {} : { dependencyAllowlist: [...names] }) });
       return true;
     },
   };
-  return store;
+  return Object.assign(store, { replace: (record: ProjectRecord) => void byName.set(record.project, record) });
 }
 
 function setup(principal: Principal = OWNER, failingAudit = false) {
@@ -182,6 +188,17 @@ describe("the list over the console's address", () => {
     expect((await post({ action: "set_dependency_list", project: "work", names: "a ".repeat(1501), reason: "why" })).status).toBe(400);
     expect((await post({ action: "set_dependency_list", project: "no-such", names: "zod", reason: "why" })).status).toBe(409);
     expect(store.writes).toBe(0);
+  });
+
+  it("does not put back a name that another request took off while this one was being made (review finding F12 of 2026-11-29)", async () => {
+    const { store, lists, logged } = setup();
+    // This request read ["hono", "zod"] and means only to take "zod" off. Meanwhile "hono" is taken off elsewhere.
+    store.beforeWrite = () => store.replace({ project: "work", dataClass: "internal", dependencyAllowlist: ["npm:zod"] });
+    await expect(lists.set(OWNER, "work", ["hono"], "zod is no longer used")).rejects.toThrow("changed by another request");
+    // "hono" was not put back, and nothing was logged as changed.
+    expect((await store.get("work"))?.dependencyAllowlist).toEqual(["npm:zod"]);
+    expect(store.writes).toBe(0);
+    expect(logged()).toEqual([]);
   });
 
   it("refuses anyone but the owner, and says so when lists are not set up", async () => {

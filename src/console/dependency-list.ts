@@ -14,8 +14,11 @@ import { ConsoleChangeError, requireOwner, type Principal } from "./console";
 
 export interface DependencyListStore {
   get(project: string): Promise<ProjectRecord | undefined>;
-  /** Writes the whole list; an empty one clears it. `false` when the project has no record. */
-  setDependencyAllowlist(project: string, names: readonly string[]): Promise<boolean>;
+  /**
+   * Writes the whole list in place of `expected`; an empty one clears it. `false`, with nothing
+   * changed, when the project has no record or its list is no longer `expected`.
+   */
+  setDependencyAllowlist(project: string, names: readonly string[], expected: readonly string[]): Promise<boolean>;
 }
 
 export interface DependencyListDeps {
@@ -30,7 +33,10 @@ export interface DependencyLists {
   set(principal: Principal, project: string, names: readonly string[], reason: string): Promise<ProjectRecord>;
 }
 
-const GONE = "that project has no record here, so nothing was changed. Use the project's exact name";
+// The write is made only if the list is still the one the change was worked out from. Otherwise a
+// request built on an older list could put back a name that was taken off in between, with the
+// log showing nothing added (review finding F12, 2026-11-29).
+const GONE = "nothing was changed: the project has no record here, or its list was changed by another request while this one was being made. Reload the page and try again";
 
 export function dependencyLists(deps: DependencyListDeps): DependencyLists {
   return {
@@ -46,7 +52,7 @@ export function dependencyLists(deps: DependencyListDeps): DependencyLists {
       }
       const before = await deps.store.get(project);
       // The name is the owner's own typing. It is not repeated, in case it was typed into the wrong field.
-      if (before === undefined) throw new ConsoleChangeError(GONE);
+      if (before === undefined) throw new ConsoleChangeError("that project has no record here, so nothing was changed. Use the project's exact name");
       const was = before.dependencyAllowlist ?? [];
       const added = list.filter((name) => !was.includes(name));
       const removed = was.filter((name) => !list.includes(name));
@@ -73,10 +79,10 @@ export function dependencyLists(deps: DependencyListDeps): DependencyLists {
         } catch {
           throw new ConsoleChangeError("nothing was changed: the audit log could not be written, and a package is not allowed without a record");
         }
-        if (!(await deps.store.setDependencyAllowlist(project, list))) throw new ConsoleChangeError(GONE);
+        if (!(await deps.store.setDependencyAllowlist(project, list, was))) throw new ConsoleChangeError(GONE);
         return after;
       }
-      if (!(await deps.store.setDependencyAllowlist(project, list))) throw new ConsoleChangeError(GONE);
+      if (!(await deps.store.setDependencyAllowlist(project, list, was))) throw new ConsoleChangeError(GONE);
       try {
         await record();
       } catch {
