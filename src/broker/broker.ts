@@ -28,6 +28,7 @@ import type { CodeWriteGate } from "./code-writes";
 import { commitChangeSet, type CommitOutcome } from "./commit";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
+import type { EffectOf, WriteDoor } from "./write-door";
 import type { WriteLedger } from "./write-ledger";
 import { countCall, MAX_COUNT_BLOCK, memoryQuotaStore, returnCalls, type QuotaContext } from "./quotas";
 
@@ -149,9 +150,22 @@ export interface BrokerDeps {
    * What happens when a script calls a tier-1 or tier-2 tool. Left out, or
    * "refuse", the call is refused and the run ends, as it always has. "record"
    * turns the dry run on (FR-42): the call is checked, kept and not sent.
-   * Production does not pass "record" yet: that is task 3.1.3.
+   * Production passes "record" for the owner's own projects only (task 3.1.3).
    */
   readonly writes?: "refuse" | "record";
+  /**
+   * The door for writes (src/broker/write-door.ts): the one way a checked set is sent, and
+   * the check of what each write would change. `upstream` above is for reads and is never
+   * used to send a write. Without a door there is no way to write, so nothing is recorded:
+   * a write is refused as if `writes` were "refuse".
+   */
+  readonly writeDoor?: WriteDoor;
+  /**
+   * What the connector itself says each tool does. With it, a tool whose policy record says
+   * tier 0 is called only if the connector says it reads: a record cannot make a write into
+   * a read. Left out, the record is believed, so production wiring must always pass it.
+   */
+  readonly effectOf?: EffectOf;
   /**
    * The record of writes already sent, for this run's project (FR-15, task 3.1.7).
    * Without it no change set is committed: a write that could be repeated by a
@@ -177,7 +191,8 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
   /** The change set: writes the script asked for, in order. Nothing in it has been sent. */
   const planned: PlannedWrite[] = [];
   let plannedBytes = 0;
-  const recording = deps.writes === "record";
+  const door = deps.writeDoor;
+  const recording = deps.writes === "record" && door !== undefined;
   /** Set when the change set has been taken for committing. It is taken once. */
   let taken = false;
   let ended: ExecWardError | undefined;
@@ -387,9 +402,11 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       taken = true;
       // The checks and the sending are the same whoever asks: see src/broker/commit.ts. A set with a
       // tier-2 write comes back `held`, checked and unsent, for the owner to approve (FR-11).
+      // No door, no recording, so nothing was planned and this is not reached with writes.
+      if (!door) return dropped("policy_denied", "there is no way to send a write");
       return commitChangeSet([...planned], {
         store: deps.store,
-        upstream: deps.upstream,
+        door,
         definitionFor: deps.definitionFor,
         ...(deps.control ? { control: deps.control } : {}),
         ...(deps.ledger ? { ledger: deps.ledger } : {}),
@@ -473,12 +490,29 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         // The set's size limit is kept as each write is recorded, not only when the set is checked
         // at the end: a script cannot make the host hold more than the limit meanwhile
         // (review finding F6 of the third pass, 2026-11-29).
+        // What the write would change must be in what this project may write to. Asked of the
+        // connector, about the text as it will be sent (condition 1 of the review of task 3.1.3).
+        let outside: ExecWardError | undefined;
+        try {
+          outside = door ? await door.allowed({ record, args: kept }) : { code: "policy_denied", message: "there is no way to send a write" };
+        } catch {
+          outside = { code: "policy_denied", message: "the write was refused: what it would change could not be checked" };
+        }
+        // That waited. The run may have ended meanwhile.
+        guard(path);
+        if (outside) deny(path, outside.message);
         plannedBytes += new TextEncoder().encode(argsJson).length;
         if (plannedBytes > CHANGE_SET_LIMITS.maxBytes) end("quota_exceeded", path, `the run's limit of ${CHANGE_SET_LIMITS.maxBytes} bytes of write arguments was reached`);
         const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record) };
         planned.push(write);
         return dryRunAnswer(write.index);
       }
+
+      // This is the door for reads. A record that says tier 0 for a tool that writes must not
+      // open it: that would be a write with no dry run, no ledger and no approval, in any
+      // project (review of task 3.1.3, finding F3).
+      if (record.writesCode === true) deny(path, "the tool's policy record says both that it only reads and that it writes code");
+      if (deps.effectOf && deps.effectOf(record) !== "read") deny(path, "the tool's policy record says it only reads, and its connector does not say so");
 
       let result: unknown;
       try {

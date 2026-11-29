@@ -13,6 +13,7 @@ import { queueItemView } from "../src/console/http";
 import { consolePage } from "../src/console/page";
 import type { Executor } from "../src/executor";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const DEFINITION = { description: "test tool", inputSchema: { type: "object", additionalProperties: true } };
 // Every tool here is tier 1: nothing but the dependency rule can hold a set.
@@ -50,14 +51,14 @@ function world(options: { readonly allow?: readonly string[] | (() => Promise<re
   const store = memoryPolicyStore(RECORDS);
   let runs = 0;
   const ledger = () => quotaWriteLedger(quota, { project: "demo", runId: `run-${++runs}` }, () => 0);
-  const host = () => brokerHost({ store, upstream, definitionFor: async () => DEFINITION, writes: "record", ledger: ledger(), codeWrites: gate });
+  const host = () => brokerHost({ store, upstream, definitionFor: async () => DEFINITION, writes: "record", writeDoor: openDoor(upstream), ledger: ledger(), codeWrites: gate });
   const commit = async (calls: readonly (readonly [string, unknown])[]) => {
     const broker = host();
     for (const [path, args] of calls) await broker.callTool(path, args);
     await broker.close?.();
     return broker.commitWrites();
   };
-  const approve = (held: { readonly hash: string; readonly writes: Parameters<typeof commitChangeSet>[0] }) => commitChangeSet(held.writes, { store, upstream, definitionFor: async () => DEFINITION, ledger: ledger(), codeWrites: gate }, { hash: held.hash });
+  const approve = (held: { readonly hash: string; readonly writes: Parameters<typeof commitChangeSet>[0] }) => commitChangeSet(held.writes, { store, door: openDoor(upstream), definitionFor: async () => DEFINITION, ledger: ledger(), codeWrites: gate }, { hash: held.hash });
   return { sent, checked, gate, commit, host, approve };
 }
 

@@ -17,6 +17,7 @@ import type { PolicyRecord } from "../contracts/policy";
 import { DefinitionChangedError } from "../registry/definition";
 import { changeSetHash, changeSetProblems, needsApproval, type PlannedWrite } from "./change-set";
 import { checkCodeWrites, type CodeWriteGate } from "./code-writes";
+import type { WriteDoor } from "./write-door";
 import type { WriteLedger } from "./write-ledger";
 
 /** One write that was sent and accepted. Nothing of the tool's answer is kept but its size. */
@@ -55,7 +56,12 @@ export type CommitOutcome =
 export interface CommitDeps {
   /** Each tool's policy record as it stands now. */
   readonly store: { get(path: string): Promise<PolicyRecord | undefined> };
-  readonly upstream: (call: { readonly record: PolicyRecord; readonly args: unknown }) => Promise<unknown>;
+  /**
+   * The door for writes: the one way a write is sent, and the check of what each write would
+   * change against what the project may write to (src/broker/write-door.ts). It is never the
+   * `upstream` a read goes through.
+   */
+  readonly door: WriteDoor;
   /** The tool's definition, or `undefined` when there is none. No definition, no write. */
   readonly definitionFor: (record: PolicyRecord) => Promise<unknown>;
   /** The owner's switches, and anything else that must stop a write, asked before each one (FR-17). */
@@ -123,6 +129,22 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
     return dropped("policy_denied", "the change set could not be hashed");
   }
 
+  /** Why this write may not change what it would change, asked of the door. A door that breaks refuses. */
+  const outsideGrant = async (write: PlannedWrite, record: PolicyRecord): Promise<ExecWardError | undefined> => {
+    try {
+      return await deps.door.allowed({ record, args: JSON.parse(write.argsJson) as unknown });
+    } catch {
+      return { code: "policy_denied", message: "the write was refused: what it would change could not be checked" };
+    }
+  };
+  // Every write's target is checked before anything is sent or held, so the owner is never
+  // shown a set with a write in it that the project may not make.
+  for (const write of writes) {
+    const record = current.get(write.path);
+    const refused = record === undefined ? undefined : await outsideGrant(write, record);
+    if (refused) return dropped("policy_denied", `write ${write.index} of ${writes.length}: ${refused.message}`);
+  }
+
   // FR-37: a set that changes code is sent, or held for the owner, only once its branch is
   // one ExecWard may write and the project's tests and linters have passed on the change.
   const code = await checkCodeWrites(writes, deps.codeWrites);
@@ -160,6 +182,10 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
     }
     const record = current.get(write.path);
     if (record === undefined) return stopped({ code: "policy_denied", message: `write ${write.index} of ${writes.length} was not made: its tool has no policy record` });
+    // And again now, at the moment of sending: a held set may be days old, and a name in its
+    // arguments may point somewhere else by now.
+    const refused = await outsideGrant(write, record);
+    if (refused) return stopped({ code: "policy_denied", message: `write ${write.index} of ${writes.length} was not made: ${refused.message}` });
     // FR-15: has this exact write been sent before, by this project, in the last day?
     let state: Awaited<ReturnType<WriteLedger["begin"]>>;
     try {
@@ -196,7 +222,7 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
     let result: unknown;
     try {
       // Exactly the text that was checked and hashed, and nothing the script can still reach.
-      result = await deps.upstream({ record, args: JSON.parse(write.argsJson) as unknown });
+      result = await deps.door.send({ record, args: JSON.parse(write.argsJson) as unknown });
     } catch {
       // The upstream's own words are untrusted and are not passed on. Whether the write was
       // made is not known: a call can fail after the other side has acted on it.

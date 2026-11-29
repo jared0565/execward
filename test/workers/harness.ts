@@ -245,6 +245,7 @@ async function databaseService(env: { LOADER: WorkerLoader; DB: D1Like }) {
     requireKnownProject: false,
     // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
     writes: "off",
+    effectOf: "unchecked",
     policy: d1PolicyStore(env.DB),
     projects: d1ProjectStore(db),
     quotas: d1QuotaStore(db),

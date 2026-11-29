@@ -12,6 +12,7 @@ import { isRetryable } from "../src/contracts/errors";
 import type { Executor } from "../src/executor";
 import { GITHUB_READ_ONLY_TOOLS } from "../src/tools/github-inventory";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const DEFINITION = { description: "test tool", inputSchema: { type: "object", additionalProperties: true } };
 const RECORDS = [record("push_files", { tier: 1, writesCode: true }), record("create_issue", { tier: 1 }), record("open_pull_request", { tier: 2 })];
@@ -53,7 +54,7 @@ function world(options: { readonly checks?: (change: CodeChange) => Promise<read
       store: memoryPolicyStore(RECORDS),
       upstream,
       definitionFor: async () => DEFINITION,
-      writes: "record",
+      writes: "record", writeDoor: openDoor(upstream),
       ledger: quotaWriteLedger(quota, { project: "demo", runId: `run-${++runs}` }, () => 0),
       ...(options.gate === false ? {} : { codeWrites: gate }),
     });
@@ -197,7 +198,7 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
     const store = memoryPolicyStore(RECORDS);
     const ledger = quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => 0);
     const sent: string[] = [];
-    const deps = { store, upstream: async () => (sent.push("sent"), {}), definitionFor: async () => DEFINITION, ledger };
+    const deps = { store, door: openDoor(async () => (sent.push("sent"), {})), definitionFor: async () => DEFINITION, ledger };
     expect(await commitChangeSet([write], { ...deps, codeWrites: { rules: RULES, defaultBranch: async () => "main", runChecks: async () => [{ name: "tests", passed: false }] } })).toMatchObject({ status: "dropped", error: { code: "assertion_failed" } });
     expect(sent).toEqual([]);
   });
@@ -225,7 +226,7 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
     // By the time the owner approves, the change no longer passes.
     passing = false;
     const gate: CodeWriteGate = { rules: RULES, defaultBranch: async () => "main", runChecks: async () => [{ name: "tests", passed: passing }] };
-    const deps = { store: memoryPolicyStore(RECORDS), upstream: async () => (sent.push({ tool: "x", args: {} }), {}), definitionFor: async () => DEFINITION, ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-9" }, () => 0), codeWrites: gate };
+    const deps = { store: memoryPolicyStore(RECORDS), door: openDoor(async () => (sent.push({ tool: "x", args: {} }), {})), definitionFor: async () => DEFINITION, ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-9" }, () => 0), codeWrites: gate };
     expect(await commitChangeSet(held.writes, deps, { hash: held.hash })).toMatchObject({ status: "dropped", error: { code: "assertion_failed" } });
     expect(sent).toEqual([]);
     // A set whose checks fail is never put in front of the owner at all.
@@ -315,7 +316,7 @@ describe("a tool that writes must say whether it writes code (contract 1.9.0, fi
     const silent = { ...record("create_issue", { tier: 1 }) } as { writesCode?: boolean };
     delete silent.writesCode;
     let sent = 0;
-    const host = brokerHost({ store: memoryPolicyStore([silent]), upstream: async () => ((sent += 1), { ok: true }), definitionFor: async () => DEFINITION, writes: "record", ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-silent" }, () => 0), codeWrites: gate });
+    const host = brokerHost({ store: memoryPolicyStore([silent]), upstream: async () => ((sent += 1), { ok: true }), definitionFor: async () => DEFINITION, writes: "record", writeDoor: openDoor(async () => ((sent += 1), { ok: true })), ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-silent" }, () => 0), codeWrites: gate });
     await host.callTool("github_create_issue", { title: "x" });
     await host.close?.();
     expect(await host.commitWrites()).toMatchObject({ status: "dropped", error: { code: "policy_denied" } });

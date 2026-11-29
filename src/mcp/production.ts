@@ -25,7 +25,7 @@ import { providerCeiling } from "../broker/exposure";
 import { d1PolicyStore, type D1Like } from "../broker/policy-store";
 import { directTools, wantsDirectTools, type DirectTool } from "../code-tool/direct";
 import type { PolicyRecord } from "../contracts/policy";
-import { githubPinsAndPolicy, githubUpstream } from "../connectors/github";
+import { githubEffect, githubPinsAndPolicy, githubUpstream, githubWriteSend, githubWriteTargets } from "../connectors/github";
 import { githubAppToken, type GithubAppSettings } from "../connectors/github-app";
 import { principalFromAccess, type AccessContext } from "../console/access";
 import type { WorkerLoader } from "../executor/dynamic-worker";
@@ -37,7 +37,8 @@ import { outboundFetch } from "../net/outbound";
 import { registry } from "../registry/registry";
 import { codeToolService, type CodeToolService, type WritesWiring } from "../service";
 import { commitChangeSet, type CommitDeps, type CommitOutcome } from "../broker/commit";
-import { ownerProject } from "../broker/own-projects";
+import { ownerGrant, ownerProject } from "../broker/own-projects";
+import { grantedDoor, type WriteDoor } from "../broker/write-door";
 import { quotaWriteLedger } from "../broker/write-ledger";
 import { callGate } from "../console/control";
 import { heldWritesLookup } from "../console/held-writes";
@@ -154,7 +155,18 @@ export function productionWrites(env: McpEnv, now: () => number): WritesWiring {
       return item.id;
     },
     heldWrites: (id, asker) => lookup(id, asker),
+    door: (project) => productionWriteDoor(project),
   };
+}
+
+/**
+ * The door one project's writes go through in production: GitHub's own door for writes
+ * (not the one for reads), and the project's grant from the source. A project with no
+ * grant is refused every write.
+ */
+export function productionWriteDoor(project: string): WriteDoor {
+  // Neither part takes the credential yet: the connector has no tool that writes.
+  return grantedDoor(ownerGrant(project), githubWriteSend(), githubWriteTargets());
 }
 
 /**
@@ -179,7 +191,7 @@ export function productionHeldSetCommitter(env: McpEnv, now: () => number): Held
       const pinned = registry({ pins, current: async (path) => pins.find((pin) => pin.path === path)?.definition });
       deps = {
         store: d1PolicyStore(env.DB as D1Like),
-        upstream: githubUpstream({ token: githubToken, fetch: outboundFetch() }),
+        door: productionWriteDoor(held.project),
         definitionFor: (record) => pinned.definitionFor(record),
         // Read from the database each time it is asked: an approval is rare, and a switch thrown a moment ago must count.
         control: callGate(d1ControlStore(db), held.project),
@@ -217,6 +229,8 @@ export async function productionService(env: McpEnv, now: () => number, labels: 
     // GitHub, read-only, through the guarded fetch. Until the App's three settings are stored, every call
     // fails with "no credential"; until a tool is in the policy table, no call gets this far.
     upstream: githubUpstream({ token: githubToken, fetch: outboundFetch() }),
+    // The connector's own word on what each tool does: a record cannot make a write into a read.
+    effectOf: githubEffect,
     definitionFor: (record) => pinned.definitionFor(record),
     docsFor: (path) => pinned.docsFor(path),
     // No level named: the default, summary since Gate 1.

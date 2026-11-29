@@ -14,6 +14,7 @@ import { HELD_ID_LIFETIME_MS, HELD_ID_MIN_CHARS, heldWritesLookup, UNKNOWN_HELD 
 import { codeToolOutputSchema } from "../src/contracts/code-tool";
 import type { Executor } from "../src/executor";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const HOUR = 3_600_000;
 const START = 1_800_000_000_000;
@@ -49,7 +50,7 @@ function world(options: { readonly askable?: boolean } = {}) {
     commitHeldSet: (held) =>
       commitChangeSet(
         held.writes,
-        { store: policy, upstream, definitionFor: async () => DEFINITION, control: callGate(control, held.project), ledger: quotaWriteLedger(quota, { project: held.project, runId: held.runId }, now) },
+        { store: policy, door: openDoor(upstream), definitionFor: async () => DEFINITION, control: callGate(control, held.project), ledger: quotaWriteLedger(quota, { project: held.project, runId: held.runId }, now) },
         { hash: held.hash },
       ),
   });
@@ -62,7 +63,7 @@ function world(options: { readonly askable?: boolean } = {}) {
       store: policy,
       upstream,
       definitionFor: async () => DEFINITION,
-      writes: "record",
+      writes: "record", writeDoor: openDoor(upstream),
       control: callGate(control, project),
       ledger: quotaWriteLedger(quota, { project, runId }, now),
       // Bound here, from the sign-in and the run: the script supplies the ID and nothing else.

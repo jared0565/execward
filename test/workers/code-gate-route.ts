@@ -53,6 +53,14 @@ export async function codeGateRun(body: CodeGateRequest, runner: Pick<CheckRunne
     },
     definitionFor: async () => DEFINITION,
     writes: "record",
+    // A door that lets every write through: this route tests the gate on code, not the grant.
+    writeDoor: {
+      send: async () => {
+        sent += 1;
+        return { ok: true };
+      },
+      allowed: async () => undefined,
+    },
     ledger: quotaWriteLedger(memoryQuotaStore(), { project: "code-gate-test", runId: crypto.randomUUID() }, () => Date.now()),
     codeWrites: gate,
   });

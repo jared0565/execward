@@ -12,6 +12,7 @@ import { brokerHost, type ToolDefinition, type Upstream } from "./broker/broker"
 import { exposureFor, type Exposure, type Gate, type ProjectRecord, type ProjectStore, CLIENT_DATA_GATE, CLIENT_OPTED_OUT_MESSAGE } from "./broker/exposure";
 import type { PolicyStore } from "./broker/policy-store";
 import { admitRun, releaseRun, type QuotaStore } from "./broker/quotas";
+import type { EffectOf, WriteDoor } from "./broker/write-door";
 import { quotaWriteLedger } from "./broker/write-ledger";
 import type { AttemptGate } from "./code-tool/attempts";
 import { callGate, runGate, type ControlStore } from "./console/control";
@@ -39,7 +40,14 @@ export interface CodeToolServiceDeps {
   readonly requireKnownProject: boolean;
   readonly quotas: QuotaStore;
   readonly audit: AuditStore;
+  /** Where a read goes. A write never goes this way: see `writes`. */
   readonly upstream: Upstream;
+  /**
+   * What the connector itself says each tool does, so that a policy record cannot make a
+   * write into a read. Required, so that "unchecked" is a choice someone made: only tests
+   * and suites with made-up tools pass it.
+   */
+  readonly effectOf: EffectOf | "unchecked";
   readonly definitionFor: (record: PolicyRecord) => Promise<ToolDefinition | undefined>;
   /** Typed docs for `describe()`. Both this and `definitionFor` come from the registry. */
   readonly docsFor: (path: string) => Promise<{ readonly typing: string } | undefined>;
@@ -90,6 +98,12 @@ export interface WritesWiring {
   readonly hold: (held: HeldWrites, user: string) => Promise<string>;
   /** Answers a script that asks what became of a held set. Bound here to the caller and project. It must not throw. */
   readonly heldWrites: (id: unknown, asker: { readonly user: string; readonly project: string }) => Promise<unknown>;
+  /**
+   * The door this project's writes are sent through, with the check of what each would
+   * change against what the project may write to (src/broker/write-door.ts). It is not
+   * the `upstream` reads go through.
+   */
+  readonly door: (project: string) => WriteDoor;
 }
 
 /**
@@ -230,6 +244,7 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
         return brokerHost({
           store: policy,
           upstream: deps.upstream,
+          ...(deps.effectOf === "unchecked" ? {} : { effectOf: deps.effectOf }),
           definitionFor: deps.definitionFor,
           docsFor: deps.docsFor,
           quotas: quotaContext(run.project),
@@ -241,6 +256,7 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
           ...(writing && writing.wiring.projectMayWrite(run.project)
             ? {
                 writes: "record" as const,
+                writeDoor: writing.wiring.door(run.project),
                 ledger: quotaWriteLedger(deps.quotas, { project: run.project, runId: run.runId }, deps.now),
                 heldWrites: (id: unknown) => writing.wiring.heldWrites(id, { user: writing.user, project: run.project }),
               }

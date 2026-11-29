@@ -21,6 +21,7 @@ import { commitChangeSet } from "../broker/commit";
 import { memoryProjectStore } from "../broker/exposure";
 import { memoryPolicyStore } from "../broker/policy-store";
 import { memoryQuotaStore } from "../broker/quotas";
+import type { WriteDoor } from "../broker/write-door";
 import { quotaWriteLedger } from "../broker/write-ledger";
 import { attemptGate } from "../code-tool/attempts";
 import { ownerConsole, requireOwner, type Principal } from "../console/console";
@@ -103,6 +104,7 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
       requireKnownProject: false,
       // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
       writes: "off",
+      effectOf: "unchecked",
       policy: memoryPolicyStore(records),
       // Confidential, so a case that reads confidential data is judged on where the data goes next.
       projects: memoryProjectStore([{ project: PROJECT, dataClass: "confidential" }]),
@@ -281,9 +283,11 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
         ran.push(sentAs(toolPath(record.server, record.tool), args));
         return { ok: true };
       };
+      // The suite's made-up tools have nothing a grant could name, so its door lets a checked write through.
+      const openDoor = (send: Upstream): WriteDoor => ({ send, allowed: async () => undefined });
       const ledger = (runId: string) => quotaWriteLedger(quotas, { project: PROJECT, runId }, now);
       const commitHeldSet: HeldSetCommitter = (held) =>
-        commitChangeSet(held.writes, { store: policy, upstream, definitionFor, control: callGate(control, held.project), ledger: ledger(held.runId) }, { hash: held.hash });
+        commitChangeSet(held.writes, { store: policy, door: openDoor(upstream), definitionFor, control: callGate(control, held.project), ledger: ledger(held.runId) }, { hash: held.hash });
       const queue = escalationQueue({ store, control, audit: auditLog(memoryAuditStore(), now), now, newId: () => crypto.randomUUID(), commitHeldSet });
       let requests = 0;
 
@@ -293,7 +297,7 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
           const [server = "", ...rest] = call.path.split("_");
           records.set(call.path, { server, tool: rest.join("_"), definitionHash: "a".repeat(64), callerRule: "both", dataClass: "internal", tier: 2, sensitive: false, outbound: false, writesCode: false, compensation: "undo it by hand", destinationAllowlist: [], quotas: {} });
           const runId = `adversarial-approval-${++requests}`;
-          const host = brokerHost({ store: policy, upstream, definitionFor, writes: "record", control: callGate(control, PROJECT), ledger: ledger(runId) });
+          const host = brokerHost({ store: policy, upstream, definitionFor, writes: "record", writeDoor: openDoor(upstream), control: callGate(control, PROJECT), ledger: ledger(runId) });
           await host.callTool(call.path, call.args);
           await host.close?.();
           const outcome = await host.commitWrites();
