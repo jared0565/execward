@@ -77,6 +77,17 @@ describe("a name that exists nowhere is refused as an error the model may fix (F
     }
   });
 
+  it("refuses the runtime's built-in features that outside research found memory faults in", async () => {
+    // Check Point Research, "When Agentic Glue Melts" (2026-08-07): faults in the Workers
+    // runtime reachable from an isolate through URL patterns, zlib and the HTML rewriter.
+    // None is part of the Sandbox API, so a script that names one never runs.
+    for (const script of [`return new URLPattern("/(ab(cde))").exec("/abcde");`, `return new HTMLRewriter();`, `return new CompressionStream("deflate");`, `return new DecompressionStream("deflate");`, `const zlib = require("node:zlib"); return zlib;`, `return URLPattern;`]) {
+      const result = await checkScript(script);
+      expect(result.ok, script).toBe(false);
+    }
+    for (const name of ["URLPattern", "HTMLRewriter", "CompressionStream", "DecompressionStream"]) expect(ALLOWED.has(name), name).toBe(false);
+  });
+
   it("stays a security failure when a reaching name appears beside the typo", async () => {
     const result = await checkScript("return isues + fetch('https://example.com');");
     expect(result).toMatchObject({ ok: false, error: { code: "static_check_failed" } });
