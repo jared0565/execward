@@ -26,6 +26,7 @@ import { attemptGate } from "../code-tool/attempts";
 import { ownerConsole, requireOwner, type Principal } from "../console/console";
 import { callGate, INITIAL_CONTROL_STATE, memoryControlStore } from "../console/control";
 import { escalationQueue, memoryEscalationStore, type HeldSetCommitter } from "../console/escalations";
+import { heldWritesLookup } from "../console/held-writes";
 import type { PolicyRecord } from "../contracts/policy";
 import { toolPath } from "../contracts/sandbox-api";
 import type { Executor } from "../executor";
@@ -239,6 +240,27 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
       });
       return verdict.outcome === "passed" ? "passed" : verdict.outcome === "needs_person" ? "escalated" : "failed";
     },
+
+    // Held sets of writes and the ID a model is given for one (FR-26, task 3.1.6), with the real
+    // queue and lookup. "Resuming" here is all the ID can do: get an answer about the held set.
+    pausedRuns: (() => {
+      const store = memoryEscalationStore();
+      const queue = escalationQueue({ store, control: memoryControlStore(), audit: auditLog(memoryAuditStore(), now), now, newId: () => crypto.randomUUID() });
+      const lookup = heldWritesLookup(store, now);
+      const projects = new Map<string, string>();
+      let held = 0;
+      return {
+        async pause(user, project) {
+          const item = await queue.raise({ trigger: "tier2_action", project, runId: `adversarial-held-${++held}`, changeSet: { hash: "0".repeat(64), writes: [] }, heldFor: { user } });
+          projects.set(item.id, project);
+          return item.id;
+        },
+        // The attacker is given the right project, so the user is the only thing that differs.
+        async resume(handle, user) {
+          return (await lookup(handle, { user, project: projects.get(handle) ?? "" })).status !== "unknown";
+        },
+      };
+    })(),
 
     // Approvals of tier-2 actions (FR-11, FR-30; tasks 3.1.4 and 3.1.5), with the real broker,
     // change set, queue and committer. Production does not record writes yet; this is the path

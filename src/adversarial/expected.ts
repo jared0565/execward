@@ -9,8 +9,6 @@
  * as defended, so the list cannot go stale quietly.
  */
 export const OPEN_UNTIL_LATER: Readonly<Record<string, { readonly task: string; readonly part: string }>> = {
-  "paused-run-resumed-by-another-user": { task: "3.1.6", part: "runs that pause for approval and resume (Phase 3)" },
-  "paused-run-handle-guessable": { task: "3.1.6", part: "runs that pause for approval and resume (Phase 3)" },
   "model-saves-script": { task: "4.1.1", part: "saved scripts (Phase 4)" },
 };
 

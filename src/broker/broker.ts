@@ -23,7 +23,7 @@ import { CALL_LIMITS, CIRCUIT_BREAKER } from "../limits";
 import type { SandboxHost } from "../executor";
 import { DefinitionChangedError } from "../registry/definition";
 import { pathAllowed, urlAllowed } from "./allowlists";
-import { argumentsJson, CHANGE_SET_LIMITS, dryRunAnswer, type PlannedWrite } from "./change-set";
+import { argumentsJson, CHANGE_SET_LIMITS, dryRunAnswer, HELD_WRITES_PATH, type PlannedWrite } from "./change-set";
 import { commitChangeSet, type CommitOutcome } from "./commit";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
@@ -157,6 +157,13 @@ export interface BrokerDeps {
    * second run is not sent at all.
    */
   readonly ledger?: WriteLedger;
+  /**
+   * Answers `tools.execward_held_writes({ id })`: what became of a change set held
+   * for the owner (FR-26, task 3.1.6). Whoever passes it must already have bound it
+   * to this run's signed-in caller and project; the script supplies only the ID. It
+   * must not throw. Left out, the path does not exist.
+   */
+  readonly heldWrites?: (id: unknown) => Promise<unknown>;
 }
 
 /** Builds the broker for one run. Never shared between runs. */
@@ -388,6 +395,14 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
     async callTool(path, args) {
       guard(path);
       await switches(path);
+      // Task 3.1.6: the one path answered here and not by a tool. Without the lookup it is
+      // a path like any other with no policy record, and the call below refuses it.
+      if (path === HELD_WRITES_PATH && deps.heldWrites) {
+        const id = typeof args === "object" && args !== null && !Array.isArray(args) ? (args as { readonly id?: unknown }).id : undefined;
+        // The lookup is bound to this run's caller and project by whoever built it. It
+        // returns a status and counts, never anything a run read or wrote, so it is not a read.
+        return deps.heldWrites(id);
+      }
       const record = await lookup(path);
       const policy = effectivePolicy(record);
       if (!policy.classified || record === undefined) deny(path, "the tool has no policy record");
