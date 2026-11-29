@@ -116,6 +116,12 @@ the same rule; one is left for the project owner.
 | `9fae7da3d7b6` | The list of files that decide what is installed or what CI runs missed other CI systems, Git submodules and package managers' own programs | **Fixed in part.** Those were added, with Git hooks and dev containers. It is still a list of names, and a build file with a name not on it gets through (limit 3 of docs/decisions/3.2.2-dependencies.md) |
 | `b15a66f20b7c` | A tool that writes code but is missing from the hand-kept list of such tools is sent without the gate | **Left open, the owner's to decide.** Already on record as limit 3 of docs/decisions/3.2.1-code-writes.md. The sure fix is a mark on each tool's policy record, which needs a database migration |
 
+## One finding on the held ID, 2026-11-29
+
+| Finding | What it said | Outcome |
+|---|---|---|
+| `f9fe73b46fae` | A held ID is bound to the signed-in user. If production's sign-in gave every model client one shared identity, the ID alone would let one caller read another run's held-set status | **Not a fault today, recorded as a condition.** Production admits only the project owner, so there is one user and nobody to separate. The path is also not connected. Written into docs/decisions/3.1.6-held-write-ids.md as a limit that must be dealt with before a second user is admitted and before task 3.1.3 |
+
 ## The other 108
 
 106 are test mutants that survived: a number or a condition was changed and no test
