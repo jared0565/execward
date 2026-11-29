@@ -314,7 +314,11 @@ describe("an approval is bound to the exact calls (FR-30, task 3.1.5)", () => {
     expect(base.sent).toEqual([]);
   });
 
-  it("reads every check again at approval, however fresh or old the item is (FR-46)", async () => {
+  // One case per age, and a longer limit: each builds a dozen whole runs, which is slow on a busy machine.
+  it.each([
+    ["one minute old", MINUTE],
+    ["older than the 15 minutes an approval is good for", APPROVAL_VALID_MS + MINUTE],
+  ])("reads every check again at approval of an item %s (FR-46)", { timeout: 30_000 }, async (_label, age) => {
     const changes: [string, (w: ReturnType<typeof world>) => void, string][] = [
       ["the tool was re-pinned", (w) => void (w.state.records = w.state.records.map((entry) => (entry.tool === "merge_pull_request" ? { ...entry, definitionHash: "b".repeat(64) } : entry))), "definition_changed"],
       ["the tool's definition no longer matches its pin", (w) => void (w.state.definition = async () => Promise.reject(new DefinitionChangedError("github_merge_pull_request"))), "definition_changed"],
@@ -329,18 +333,18 @@ describe("an approval is bound to the exact calls (FR-30, task 3.1.5)", () => {
       ["the tool was blocked", (w) => void w.control.write({ ...w.control.current(), blockedTools: ["github_merge_pull_request"], version: 1 }, 0), "policy_denied"],
       ["Code Mode was switched off", (w) => void w.control.write({ ...w.control.current(), codeMode: false, version: 1 }, 0), "code_mode_off"],
     ];
-    for (const age of [MINUTE, APPROVAL_VALID_MS + MINUTE]) {
-      for (const [label, change, code] of changes) {
-        const w = world();
-        const { item, hash } = await w.heldRun([MERGE]);
-        change(w);
-        w.clock.now += age;
-        const resolved = await w.queue.resolve(w.owner(), item.id, "approve_as_shown", undefined, hash);
-        expect(resolved.changeSet?.result, label).toMatchObject({ status: "dropped", made: 0, errorCode: code });
-        expect(w.sent, label).toEqual([]);
-      }
+    for (const [label, change, code] of changes) {
+      const w = world();
+      const { item, hash } = await w.heldRun([MERGE]);
+      change(w);
+      w.clock.now += age;
+      const resolved = await w.queue.resolve(w.owner(), item.id, "approve_as_shown", undefined, hash);
+      expect(resolved.changeSet?.result, label).toMatchObject({ status: "dropped", made: 0, errorCode: code });
+      expect(w.sent, label).toEqual([]);
     }
-    // And with nothing changed, an old item is sent after the same checks.
+  });
+
+  it("sends an old item whose tools and switches are unchanged, after the same checks", async () => {
     const w = world();
     const { item, hash } = await w.heldRun([MERGE]);
     w.clock.now += 20 * HOUR;
