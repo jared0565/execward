@@ -4,6 +4,10 @@ Task G.10. Written 2026-11-26. **A draft the project owner can send to a securit
 freelancer to ask for a quote. Nothing has been commissioned.** The owner's decision of
 2026-11-26: the review is done before the first paying client, not now. Updated
 2026-11-29 to cover the parts built since for writes, all of which are off in production.
+The same day a model of another family reviewed the code for writes twice
+(`docs/reviews/G.10-writes-review.md`). That record lists what it found, what was
+fixed, and what is still open; a reviewer should be sent it with this brief. It does not
+stand in for this review.
 
 ## What ExecWard is
 

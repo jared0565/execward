@@ -23,6 +23,7 @@ const BROKEN: QuotaStore = {
   add: async () => Promise.reject(new Error("store down")),
   acquire: async () => Promise.reject(new Error("store down")),
   release: async () => Promise.reject(new Error("store down")),
+  held: async () => Promise.reject(new Error("store down")),
 };
 
 describe("admitting a run (FR-27)", () => {

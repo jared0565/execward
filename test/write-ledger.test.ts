@@ -172,7 +172,7 @@ describe("a re-run does not repeat a write (FR-15)", () => {
   it("does not repeat a write whose accepted mark could not be kept: the next run finds it unanswered", async () => {
     const { store, run, sent } = world();
     const inner = quotaWriteLedger(store, { project: "demo", runId: "run-a" }, () => 0);
-    const forgetful = { begin: inner.begin, made: async () => Promise.reject(new Error("the database is down")) };
+    const forgetful = { begin: inner.begin, unsent: inner.unsent, made: async () => Promise.reject(new Error("the database is down")) };
     expect(await script(run({ ledger: forgetful }), [["github_create_issue", { title: "a" }]])).toMatchObject({ status: "committed" });
     expect(await script(run(), [["github_create_issue", { title: "a" }]])).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
     expect(sent.length).toBe(1);

@@ -245,6 +245,7 @@ describe("verification's model access (task 2.2.1, FR-51)", () => {
       },
       acquire: async () => false,
       release: async () => undefined,
+      held: async () => 0,
     };
     const { access, sent } = setup({ quotas: broken });
     expect((await refusal(access.call(REQUEST))).reason).toBe("budget_unavailable");

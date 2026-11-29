@@ -31,6 +31,12 @@ export interface WriteLedger {
   begin(write: PlannedWrite): Promise<LedgerState>;
   /** Told when the tool accepted the write. */
   made(write: PlannedWrite): Promise<void>;
+  /**
+   * Told when `begin` answered `new` and the write was then NOT sent (a switch was thrown
+   * in between). The record that this run is sending it is taken back, so the same write
+   * can be asked for again.
+   */
+  unsent(write: PlannedWrite): Promise<void>;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -55,21 +61,36 @@ export function writeKey(project: string, write: Pick<PlannedWrite, "path" | "ar
 export function quotaWriteLedger(store: QuotaStore, run: { readonly project: string; readonly runId: string }, now: () => number, windowMs: number = WRITE_LEDGER_WINDOW_MS): WriteLedger {
   const sentSlot = (key: string): string => `write-sent:${key}`;
   const madeSlot = (key: string): string => `write-made:${key}`;
+  // When this run took each "sent" record. The "accepted" mark is made to lapse at the same
+  // moment as it, never later: a mark that outlived its "sent" record would be read, by a run
+  // asking about a LATER sending of the same write, as that later one having been accepted
+  // (review finding F9 of the second pass, 2026-11-29).
+  const began = new Map<string, number>();
   return {
     async begin(write) {
       const key = await writeKey(run.project, write);
+      const at = now();
       // One statement in the store decides who sends: of two runs asking at once, one gets `new`.
-      if (await store.acquire(sentSlot(key), run.runId, 1, windowMs, now())) return "new";
-      // Somebody sent it. If the accepted mark can be taken, nobody had set it.
-      if (await store.acquire(madeSlot(key), run.runId, 1, windowMs, now())) {
-        await store.release(madeSlot(key), run.runId);
-        return "unknown";
+      if (await store.acquire(sentSlot(key), run.runId, 1, windowMs, at)) {
+        began.set(key, at);
+        return "new";
       }
-      return "made";
+      // Somebody sent it. Whether it was accepted is read, never tried: taking the mark to see
+      // if it was free would, for a moment, show every other reader a write as accepted that
+      // was not, and could keep the real mark from being set (review finding F3, 2026-11-29).
+      return (await store.held(madeSlot(key), now())) > 0 ? "made" : "unknown";
     },
     async made(write) {
       const key = await writeKey(run.project, write);
-      await store.acquire(madeSlot(key), run.runId, 1, windowMs, now());
+      const at = now();
+      const left = windowMs - (at - (began.get(key) ?? at));
+      // Nothing left of the window: the "sent" record has lapsed, and so the mark is not kept.
+      if (left > 0) await store.acquire(madeSlot(key), run.runId, 1, left, at);
+    },
+    async unsent(write) {
+      const key = await writeKey(run.project, write);
+      // Only this run's own record: `release` names the holder.
+      if (began.delete(key)) await store.release(sentSlot(key), run.runId);
     },
   };
 }

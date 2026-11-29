@@ -20,6 +20,8 @@ export interface QuotaStore {
   /** Takes one of `limit` slots for `key`. False when all are held. A slot lapses after `ttlMs`. */
   acquire(key: string, holder: string, limit: number, ttlMs: number, now: number): Promise<boolean>;
   release(key: string, holder: string): Promise<void>;
+  /** How many slots for `key` are held now. Reading changes nothing. */
+  held(key: string, now: number): Promise<number>;
 }
 
 export function memoryQuotaStore(): QuotaStore {
@@ -43,6 +45,11 @@ export function memoryQuotaStore(): QuotaStore {
     },
     async release(key, holder) {
       slots.get(key)?.delete(holder);
+    },
+    async held(key, now) {
+      let count = 0;
+      for (const expires of slots.get(key)?.values() ?? []) if (expires > now) count += 1;
+      return count;
     },
   };
 }

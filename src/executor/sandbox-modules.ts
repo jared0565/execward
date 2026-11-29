@@ -163,12 +163,15 @@ export class Code extends WorkerEntrypoint {
       if (condition) { assertionsPassed++; return; }
       // Turning the message or the value into text can run the script's own code, which may
       // throw. The failure is recorded whatever that code does.
-      let said = "assertion failed";
-      try { if (message !== undefined) said = String(message).slice(0, 2000); } catch {}
-      const error = new AssertionFailure(said);
+      // So the failure is recorded FIRST, before any of it runs: a call made from inside that
+      // code finds the run already over (review finding F10 of the second pass, 2026-11-29).
+      const error = new AssertionFailure("assertion failed");
+      const first = !failedAssertion;
+      if (first) failedAssertion = { error, value: "" };
+      try { if (message !== undefined) error.message = String(message).slice(0, 2000); } catch {}
       let shown = "";
       try { shown = format(condition).slice(0, 200); } catch {}
-      if (!failedAssertion) failedAssertion = { error, value: shown };
+      if (first) failedAssertion.value = shown;
       throw error;
     };
     // FR-43: a critical figure is only written down here. The host works it out again
@@ -227,6 +230,8 @@ export class Code extends WorkerEntrypoint {
       if (declared.length === 0) return { status: "completed", resultJson, assertionsPassed, logs, globalsLeft };
       let criticalJson;
       try { criticalJson = JSON.stringify(declared); } catch { criticalJson = null; }
+      // The script shares JavaScript's built-ins with this code, so that too can run its code.
+      if (failedAssertion) return assertionReport();
       // Not text: the host then treats the declaration as unreadable, which is never an agreement.
       return { status: "completed", resultJson, assertionsPassed, logs, globalsLeft, criticalJson: typeof criticalJson === "string" ? criticalJson : null };
     } catch (error) {

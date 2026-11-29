@@ -149,7 +149,9 @@ const PLAIN_PATH = new RegExp(`^${PATH_PART}(/${PATH_PART})*$`);
  * runner (../checks/project-checks.ts).
  */
 export function plainPath(path: unknown): path is string {
-  return typeof path === "string" && path.length <= 400 && PLAIN_PATH.test(path) && !path.split("/").some((part) => /^\.+$/.test(part) || part.trim() !== part);
+  // `__proto__` is refused as a part: set as a key on an ordinary object it names no file, so a
+  // file of that name could be written without being among the files checked (review finding F4).
+  return typeof path === "string" && path.length <= 400 && PLAIN_PATH.test(path) && !path.split("/").some((part) => /^\.+$/.test(part) || part.trim() !== part || part === "__proto__");
 }
 
 /** Path to text, every path plain: no `..`, no leading slash, no backslash, nothing unprintable. */
@@ -324,7 +326,8 @@ export function codeChanges(writes: readonly PlannedWrite[], rules: readonly Cod
     }
     // GitHub takes a repository's name in any mix of capitals, so one key for all of them.
     const key = `${repository.toLowerCase()}\n${branch}`;
-    const change = changes.get(key) ?? { repository, branch, writes: [], files: {} };
+    // No prototype: every path is an entry of its own, whatever it is called.
+    const change = changes.get(key) ?? { repository, branch, writes: [], files: Object.create(null) as Record<string, string> };
     change.writes.push(write);
     // A later write to the same file replaces an earlier one.
     for (const [path, text] of Object.entries(files)) change.files[path] = text;
@@ -351,6 +354,8 @@ export interface CodeWriteVerdict {
   readonly problem?: ExecWardError;
   /** The dependencies the set adds or changes, as `npm:name`. Any at all and the set needs the owner's approval. */
   readonly newDependencies: readonly string[];
+  /** True when the project's checks were run for this set, which can take minutes. */
+  readonly checked?: true;
 }
 
 /**
@@ -423,7 +428,21 @@ export async function checkCodeWrites(writes: readonly PlannedWrite[], gate: Cod
       return stop("assertion_failed", `the change to branch "${change.branch}" did not pass the project's checks (${failed.slice(0, 5).join(", ")}). Nothing reached the branch`);
     }
   }
-  return { newDependencies: [...newDependencies].sort() };
+  // The checks can take minutes. A name taken off the project's list in that time must not be
+  // let through on the strength of the list as it was, so a set that adds a dependency has its
+  // dependencies asked about again (review finding F1 of the second pass, 2026-11-29).
+  if (newDependencies.size > 0) {
+    for (const change of changes) {
+      let found: string | readonly string[];
+      try {
+        found = await dependencyChanges(change, gate);
+      } catch {
+        found = "its dependencies could not be checked";
+      }
+      if (typeof found === "string") return stop("policy_denied", found);
+    }
+  }
+  return { newDependencies: [...newDependencies].sort(), checked: true };
 }
 
 /** Only the reason a set is dropped, for callers that need no more. */

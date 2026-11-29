@@ -730,6 +730,14 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
     if (planned.length > 0) {
       if (output.status !== "completed" || !host.commitWrites) {
         changeSet = { planned: planned.length, outcome: "dropped", reason: "the run did not complete" };
+      } else if (hidePaths) {
+        // The run read data above what it may handle, so its result was withheld. Its writes are
+        // withheld too: a write is a way out for what was read, and so is the wording of a
+        // refusal, which can repeat a name the script chose (review finding F9, 2026-11-29).
+        changeSet = { planned: planned.length, outcome: "dropped", reason: "the run read data above what it may handle" };
+        const error: ExecWardError = { code: "policy_denied", message: "the change set was dropped and nothing was written: the run read data above what this project may handle" };
+        verification = "failed";
+        output = { status: "error", error, ...hygiene, report: report([error]) };
       } else {
         // The set is on record before any of it is sent. No record, no writes.
         let recorded = false;

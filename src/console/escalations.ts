@@ -242,6 +242,12 @@ export interface EscalationItem {
 
 export interface EscalationStore {
   put(item: EscalationItem): Promise<void>;
+  /**
+   * Stores `item` in place of the one with its ID, but only if that one is still open, and
+   * says whether it did. One statement decides: of two requests closing the same item at
+   * once, one gets `true`. Every decision that ends an item goes through here.
+   */
+  close(item: EscalationItem): Promise<boolean>;
   get(id: string): Promise<EscalationItem | undefined>;
   all(): Promise<EscalationItem[]>;
   /** Removes one item for good: one past its keeping time, or one of a project whose records are being deleted. */
@@ -250,7 +256,18 @@ export interface EscalationStore {
 
 export function memoryEscalationStore(): EscalationStore & { readonly items: Map<string, EscalationItem> } {
   const items = new Map<string, EscalationItem>();
-  return { items, put: async (item) => void items.set(item.id, item), get: async (id) => items.get(id), all: async () => [...items.values()], remove: async (id) => void items.delete(id) };
+  return {
+    items,
+    put: async (item) => void items.set(item.id, item),
+    close: async (item) => {
+      if (items.get(item.id)?.status !== "open") return false;
+      items.set(item.id, item);
+      return true;
+    },
+    get: async (id) => items.get(id),
+    all: async () => [...items.values()],
+    remove: async (id) => void items.delete(id),
+  };
 }
 
 /**
@@ -428,27 +445,39 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
 
       if (item.trigger === "security_exception" && option.id === "keep_paused") {
         const acknowledged: EscalationItem = { ...item, acknowledgedAt: deps.now() };
-        await deps.store.put(acknowledged);
+        // Still open after this, so it is stored only if nobody closed it meanwhile.
+        if (!(await deps.store.close(acknowledged))) throw new ConsoleChangeError("this item was closed by another request while this one was being made. Reload the page");
         await log("escalation_acknowledged", acknowledged, { by });
         return acknowledged;
       }
 
       const toolPath = item.context.toolPath;
-      if (item.trigger === "security_exception") {
-        if (option.id === "block_tool") {
-          if (toolPath === undefined) throw new ConsoleChangeError("this item does not name a tool to block");
-          await changeControl(system, { ...change, action: "block_tool" }, (state) => (state.blockedTools.includes(toolPath) ? undefined : { ...state, blockedTools: [...state.blockedTools, toolPath] }));
+      if (item.trigger === "security_exception" && option.id === "block_tool" && toolPath === undefined) throw new ConsoleChangeError("this item does not name a tool to block");
+      // What the choice does to the owner's switches. Done only AFTER this request has won the
+      // closing of the item, so a request that lost changes nothing. As first built the switches
+      // were changed first: a request that then lost had already ended a pause (review finding
+      // F3 of the second pass, 2026-11-29). If a switch cannot be changed now, the item is closed
+      // and the project stays paused or the tool blocked, which is the safe way to be wrong.
+      const applySwitches = async (): Promise<void> => {
+        if (item.trigger === "security_exception") {
+          if (option.id === "block_tool" && toolPath !== undefined) {
+            await changeControl(system, { ...change, action: "block_tool" }, (state) => (state.blockedTools.includes(toolPath) ? undefined : { ...state, blockedTools: [...state.blockedTools, toolPath] }));
+          }
+          // Every remaining choice ends the pause, unless another security exception for the
+          // same project is still waiting: the pause is that one's too.
+          const others = (await deps.store.all()).some((other) => other.id !== item.id && other.status === "open" && other.trigger === "security_exception" && other.project === item.project);
+          if (!others) {
+            await changeControl(system, { ...change, action: "resume_project" }, (state) =>
+              state.pausedProjects.includes(item.project) ? { ...state, pausedProjects: state.pausedProjects.filter((project) => project !== item.project) } : undefined,
+            );
+          }
         }
-        // Every remaining choice ends the pause.
-        await changeControl(system, { ...change, action: "resume_project" }, (state) =>
-          state.pausedProjects.includes(item.project) ? { ...state, pausedProjects: state.pausedProjects.filter((project) => project !== item.project) } : undefined,
-        );
-      }
-      if (item.trigger === "definition_changed" && option.id === "approve_new" && toolPath !== undefined) {
-        await changeControl(system, { ...change, action: "unblock_tool" }, (state) =>
-          state.blockedTools.includes(toolPath) ? { ...state, blockedTools: state.blockedTools.filter((path) => path !== toolPath) } : undefined,
-        );
-      }
+        if (item.trigger === "definition_changed" && option.id === "approve_new" && toolPath !== undefined) {
+          await changeControl(system, { ...change, action: "unblock_tool" }, (state) =>
+            state.blockedTools.includes(toolPath) ? { ...state, blockedTools: state.blockedTools.filter((path) => path !== toolPath) } : undefined,
+          );
+        }
+      };
 
       // FR-11, FR-30: approving a held change set. Everything that can refuse it without
       // sending anything is asked first, so a refusal here leaves the item open.
@@ -460,15 +489,39 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         if (commit === undefined) throw new ConsoleChangeError("a change set cannot be sent from here yet; it can be rejected");
         // What the owner read is what is approved. A page showing an older or a different set is refused.
         if (shownHash === undefined || shownHash !== held.hash) throw new ConsoleChangeError("the change set shown is not the one stored. Reload the page and read it again");
+        // The time limit is kept here, not only by the job that closes old items: if that job
+        // is late or fails, a set past its time is still not sent (review finding F1, 2026-11-29).
+        if (item.expiresAt !== null && item.expiresAt <= deps.now()) throw new ConsoleChangeError("this change set's time ran out, so it can no longer be approved. Nothing was sent. It can be rejected, or asked for again");
       }
 
       const resolved: EscalationItem = { ...item, status: "resolved", resolution: { optionId: option.id, by, at: deps.now(), ...(why ? { reason: why } : {}) } };
-      // Closed before anything is sent: an approval is used once, whatever comes of it.
-      await deps.store.put(resolved);
-      await log("escalation_resolved", resolved, { optionId: option.id, by, ...(why ? { reason: why } : {}), recommended: item.recommended.optionId, ...(held === undefined ? {} : { changeSetHash: held.hash }) });
-      if (!approving || held === undefined || commit === undefined) return resolved;
+      // Closed before anything is sent: an approval is used once, whatever comes of it. And closed
+      // only if still open: if a rejection, an expiry or another approval got there first, this
+      // one sends nothing (review finding F2, 2026-11-29).
+      if (!(await deps.store.close(resolved))) throw new ConsoleChangeError("this item was closed by another request while this one was being made. Nothing was sent by this one. Reload the page");
+      const resolution = { optionId: option.id, by, ...(why ? { reason: why } : {}), recommended: item.recommended.optionId, ...(held === undefined ? {} : { changeSetHash: held.hash }) };
+      if (!approving || held === undefined || commit === undefined) {
+        await log("escalation_resolved", resolved, resolution);
+        try {
+          await applySwitches();
+        } catch {
+          throw new ConsoleChangeError("the item was closed, but the switch it should have changed could not be changed. The project is still paused, or the tool still blocked. Change it from the switches above");
+        }
+        return resolved;
+      }
 
       let outcome: CommitOutcome;
+      // The approval is in the audit log before anything is sent, as a run's own set is. If it
+      // cannot be written, nothing is sent (review finding F8 of the second pass, 2026-11-29).
+      let onRecord = true;
+      try {
+        await deps.audit.record({ kind: "escalation_resolved", runId: item.runId ?? `escalation-${item.id}`, project: item.project, security: false, body: { escalation: item.id, trigger: item.trigger, ...resolution } });
+      } catch {
+        onRecord = false;
+      }
+      if (!onRecord) {
+        outcome = { status: "dropped", error: { code: "policy_denied", message: "the change set was dropped and nothing was written: the audit log is unavailable" } };
+      } else
       try {
         // The committer reads each tool's policy and definition again and works the hash out
         // again from the stored writes. However old the item is, nothing is sent on the
@@ -512,7 +565,8 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         if (item.status !== "open" || item.expiresAt === null || item.expiresAt > now) continue;
         // The safe action was taken when the item was raised. Expiry only closes it, in that state.
         const closed: EscalationItem = { ...item, status: "expired" };
-        await deps.store.put(closed);
+        // Only if still open: an item the owner decided a moment ago is not marked expired over that.
+        if (!(await deps.store.close(closed))) continue;
         await log("escalation_expired", closed, { safeAction: item.safeAction });
         expired.push(closed);
       }

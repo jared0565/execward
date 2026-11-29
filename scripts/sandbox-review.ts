@@ -7,6 +7,10 @@
  *
  * --cap      US dollars. Required. The call is sized so that it cannot cost more.
  * --gate2    Adds verification, the MCP server and the first review's record.
+ * --writes   The third review (task G.10, the project's own part): adds the code for
+ *            writes, the test runner, the repository reader and their records.
+ * --recheck  With --writes: a second pass, also given the first pass's record and the
+ *            database stores. Its reply goes to G.10-writes-recheck.json.
  * --dry-run  Prints the size and the most it could cost, and makes no call.
  *
  * Sends source files from this repository and the threat table. Nothing else.
@@ -42,6 +46,48 @@ This is a second review. Three things have changed since the first.
 
 Tools are still read-only.`;
 
+/**
+ * The third review (task G.10, the project's own part): `--writes`. Everything
+ * the first two reviews read still only read. This one is given what was built
+ * since so that a script can write, all of it off in production.
+ */
+const WRITES_FOLDERS = ["src/checks"];
+const WRITES_FILES = [
+  "src/console/escalations.ts",
+  "src/console/held-writes.ts",
+  "src/console/http.ts",
+  "src/console/dependency-list.ts",
+  "src/connectors/github.ts",
+  "src/connectors/github-repository.ts",
+  "test/workers/check-runner.ts",
+  "docs/decisions/3.1.2-dry-run.md",
+  "docs/decisions/3.1.4-approval.md",
+  "docs/decisions/3.1.6-held-write-ids.md",
+  "docs/decisions/3.1.7-retry-safe-writes.md",
+  "docs/decisions/3.2.1-code-writes.md",
+  "docs/decisions/3.2.2-dependencies.md",
+  "docs/reviews/2.3.3-sandbox-review.md",
+];
+const WRITES_INSTRUCTIONS = `
+
+This is a third review. The first two looked at a system whose tools only read. Since then the code that lets a script WRITE has been built. It is switched off in production and no real write tool exists yet; you are reviewing it before it is switched on. Treat "all tools are read-only today" above as true of production and not of this code.
+
+How writes work. A script's write calls are not sent. The broker records each one (a planned write) and answers the script with a dry-run marker. When the script has ended, the whole set is checked again, hashed, and only then sent, in order (src/broker/change-set.ts, src/broker/commit.ts). A write ledger stops a re-run sending the same write twice (src/broker/write-ledger.ts). A set with a tier-2 write, or one that adds a dependency, is held for the owner, who sees each call and approves the set by its hash (src/console/escalations.ts, src/console/http.ts). A later script can ask what became of a held set by its ID (src/console/held-writes.ts). A write to code goes only to a branch named execward/..., never the default branch, and only after the project's tests pass in a container; a new dependency must be on the project's list (src/broker/code-writes.ts, src/broker/dependency-list.ts, src/console/dependency-list.ts, src/checks, test/workers/check-runner.ts). The project as it stands is read from GitHub (src/connectors/github-repository.ts). The decision records for each part are included; each lists the limits its author already knows. Do not report a listed limit unless it is worse than the record says.
+
+Look hardest for:
+1. Any way a write is sent that was not recorded, checked and (where needed) approved: a write that skips the dry run, a set that changes between check, hash, approval and send, an approval that can be reused or applied to a different set, a held set approved by someone other than the owner.
+2. Any way a script learns from the dry-run answers, the held-set lookup or error text something it should not, or uses a held ID that is not its own.
+3. Any way a write is sent twice, or sent after the kill switch, a pause or a tool block.
+4. Any way code reaches the default branch, a protected file or folder, or a branch not named execward/...; any path, branch or repository name that is read one way by the gate and another way by GitHub or by the container (encoding, case, Unicode, brackets, which were added to the path rule most recently).
+5. Any way a dependency gets installed or added that is not on the list: names, versions, aliases, other manifest fields, files the gate does not know decide what is installed.
+6. The container that runs a project's tests: any way out other than reads of the npm registry, any way its result can be forged, any way one run sees another's files, any way untrusted test code reaches the host Worker, the credential or the gate's decision.
+7. The repository reader: any way a script-chosen repository, branch or path makes the credentialed request go somewhere unintended, or makes the checks run on files other than the ones the write will land on.
+8. Whether each fix described in the second review's record (docs/reviews/2.3.3-sandbox-review.md) is still present where this code touches it.
+
+9. If docs/reviews/G.10-writes-review.md is included, this is a second pass. That record lists what a first pass found and what was changed. For each finding it calls fixed, say whether the fix is present in the source and whether it closes the finding; report a fix that is wrong, partial or that opened something new as a finding of its own. Do not report again the three findings the record lists as conditions, unless a condition as written would not close its finding.
+
+Say plainly, in the summary, whether you found any way for a write to happen that the owner's rules do not allow, and whether you would call any finding critical.`;
+
 const INSTRUCTIONS = `You are reviewing the security of a sandbox, written by another AI model, for flaws its author missed.
 
 The system: an AI model writes a short JavaScript script. The script runs in a Cloudflare Dynamic Worker isolate with no network. Its only way out is a broker in the host, which checks every tool call against a policy table before calling the tool. All tools are read-only today. The script is untrusted: assume it is written by an attacker, or by a model following text an attacker planted in tool results.
@@ -67,13 +113,18 @@ async function main(): Promise<void> {
   const price = PRICES[model];
   if (!price) throw new Error(`Cannot start: no price is recorded for ${model}`);
   const gate2 = process.argv.includes("--gate2");
-  const out = option("out") ?? (gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
+  const writes = process.argv.includes("--writes");
+  if (gate2 && writes) throw new Error("Cannot start: give --gate2 or --writes, not both");
+  const out = option("out") ?? (writes && process.argv.includes("--recheck") ? "docs/reviews/G.10-writes-recheck.json" : writes ? "docs/reviews/G.10-writes-review.json" : gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
   const dryRun = process.argv.includes("--dry-run");
   if (!dryRun && !process.env.OPENAI_API_KEY) throw new Error("Cannot start: OPENAI_API_KEY is not set");
 
-  const folders = gate2 ? [...FOLDERS, ...GATE2_FOLDERS] : FOLDERS;
-  const files = gate2 ? [...FILES, ...GATE2_FILES] : FILES;
-  const instructions = gate2 ? INSTRUCTIONS.replace("\n\nReply with JSON only", `${GATE2_INSTRUCTIONS}\n\nReply with JSON only`) : INSTRUCTIONS;
+  const folders = writes ? [...FOLDERS, ...WRITES_FOLDERS] : gate2 ? [...FOLDERS, ...GATE2_FOLDERS] : FOLDERS;
+  // The second pass of the writes review is given the first pass's record, and the stores its fixes changed.
+  const recheck = writes && process.argv.includes("--recheck");
+  const files = writes ? [...FILES, ...WRITES_FILES, ...(recheck ? ["src/storage/d1-stores.ts", "docs/reviews/G.10-writes-review.md"] : [])] : gate2 ? [...FILES, ...GATE2_FILES] : FILES;
+  const extra = writes ? WRITES_INSTRUCTIONS : gate2 ? GATE2_INSTRUCTIONS : "";
+  const instructions = extra === "" ? INSTRUCTIONS : INSTRUCTIONS.replace("\n\nReply with JSON only", `${extra}\n\nReply with JSON only`);
   const paths = [...folders.flatMap((folder) => readdirSync(folder).filter((name) => name.endsWith(".ts")).sort().map((name) => join(folder, name).replaceAll("\\", "/"))), ...files];
   const input = [`# Threat table\n\n${readFileSync(THREATS, "utf8")}`, ...paths.map((path) => `# File: ${path}\n\n${readFileSync(path, "utf8")}`)].join("\n\n---\n\n");
 
