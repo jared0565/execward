@@ -40,6 +40,11 @@ declare module "cloudflare:workers" {
         readonly signal?: AbortSignal;
       },
     ): Promise<ContainerExecProcess>;
+    /**
+     * Sends the container's HTTPS requests to one host through a Worker entrypoint,
+     * which decides whether each goes on. Registered before `start()`.
+     */
+    interceptOutboundHttps(addr: string, binding: unknown): Promise<void>;
     destroy(error?: unknown): Promise<void>;
     setInactivityTimeout(durationMs: number): Promise<void>;
   }
@@ -47,7 +52,12 @@ declare module "cloudflare:workers" {
   /** The base class of a Durable Object whose methods are called over RPC. */
   export class DurableObject<Env = unknown> {
     constructor(ctx: unknown, env: Env);
-    protected readonly ctx: { readonly container?: DurableObjectContainer };
+    protected readonly ctx: { readonly container?: DurableObjectContainer; readonly exports: Readonly<Record<string, unknown>> };
+    protected readonly env: Env;
+  }
+
+  /** A named entry point of the Worker that other parts of it can be bound to. */
+  export class WorkerEntrypoint<Env = unknown> {
     protected readonly env: Env;
   }
 }

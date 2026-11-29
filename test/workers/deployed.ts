@@ -8,11 +8,12 @@
  * is refused. It holds no credential but that one, and its database holds
  * only what the tests write.
  */
-import { CheckRunner } from "./check-runner";
+import { CheckRunner, RegistryOnly } from "./check-runner";
 import harness from "./harness";
 
-// The Durable Object class the container is bound to (wrangler.deployed.jsonc).
-export { CheckRunner };
+// The Durable Object class the container is bound to (wrangler.deployed.jsonc), and the
+// entry point its only allowed outbound requests pass through.
+export { CheckRunner, RegistryOnly };
 
 type HarnessEnv = Parameters<typeof harness.fetch>[1];
 
