@@ -3,19 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { MAX_PROJECT_FILES, projectFilesOk, runProjectChecks, WORKSPACE, WRITE_FILES_SCRIPT, type CheckContainer } from "../src/checks/project-checks";
+import { INSTALL_SECONDS, MAX_PROJECT_FILES, projectFilesOk, projectNeedsInstall, registryRequest, runProjectChecks, WORKSPACE, WRITE_FILES_SCRIPT, type CheckContainer } from "../src/checks/project-checks";
 
 const manifest = (more: Record<string, unknown> = {}) => JSON.stringify({ name: "fixture", scripts: { test: "node --test" }, ...more });
 
 /** A made-up container: records what it is asked to run and answers from a table. */
-function fake(exits: { readonly write?: number; readonly lint?: number; readonly test?: number; readonly throwOn?: string } = {}) {
-  const ran: { argv: readonly string[]; cwd?: string; stdin?: string }[] = [];
+function fake(exits: { readonly write?: number; readonly install?: number; readonly lint?: number; readonly test?: number; readonly throwOn?: string } = {}) {
+  const ran: { argv: readonly string[]; cwd?: string; stdin?: string; env?: Readonly<Record<string, string>> }[] = [];
   const container: CheckContainer = {
     async exec(argv, options = {}) {
-      ran.push({ argv, ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.stdin === undefined ? {} : { stdin: options.stdin }) });
-      const script = argv[0] === "node" ? "write" : (argv[argv.length - 1] ?? "");
+      ran.push({ argv, ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.stdin === undefined ? {} : { stdin: options.stdin }), ...(options.env === undefined ? {} : { env: options.env }) });
+      const script = argv[0] === "node" ? "write" : argv.includes("install") ? "install" : (argv[argv.length - 1] ?? "");
       if (exits.throwOn === script) throw new Error("the container went away: secret detail");
-      return { exitCode: (script === "write" ? exits.write : script === "lint" ? exits.lint : exits.test) ?? 0 };
+      return { exitCode: (script === "write" ? exits.write : script === "install" ? exits.install : script === "lint" ? exits.lint : exits.test) ?? 0 };
     },
   };
   return { container, ran };
@@ -113,6 +113,70 @@ describe("running a project's checks (FR-37, task 3.2.1)", () => {
     expect(projectFilesOk(Object.fromEntries(Array.from({ length: MAX_PROJECT_FILES + 1 }, (_, index) => [`f${index}.js`, ""])))).toBe(false);
     expect(projectFilesOk({ "a.js": "x".repeat(5 * 1024 * 1024 + 1) })).toBe(false);
     for (const path of ["", "a\\b.js", "a//b.js", "./a.js", "a/../b.js", "a\nb.js", " a.js", "a.js "]) expect(projectFilesOk({ [path]: "x" }), JSON.stringify(path)).toBe(false);
+  });
+});
+
+describe("installing a project's dependencies, where the container can read the registry (task 3.2.1)", () => {
+  const files = { "package.json": manifest({ dependencies: { ms: "2.1.3" } }) };
+
+  it("installs with every install script off, from the stock registry, before any check", async () => {
+    const { container, ran } = fake();
+    expect(await runProjectChecks(container, files, { install: true, env: { NODE_EXTRA_CA_CERTS: "/ca.crt" } })).toEqual([
+      { name: "install", passed: true },
+      { name: "tests", passed: true },
+    ]);
+    expect(ran.map((call) => call.argv[0])).toEqual(["node", "timeout", "timeout"]);
+    expect(ran[1]).toMatchObject({ argv: ["timeout", "--kill-after=5", String(INSTALL_SECONDS), "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", "https://registry.npmjs.org/"], cwd: WORKSPACE });
+    // The caller's settings reach every command, and npm is not told to stay offline.
+    for (const call of ran) expect(call.env).toMatchObject({ NODE_EXTRA_CA_CERTS: "/ca.crt", CI: "true" });
+    expect(ran[1]?.env?.npm_config_offline).toBeUndefined();
+  });
+
+  it("stops when the install fails, and runs no check", async () => {
+    const { container, ran } = fake({ install: 1 });
+    expect(await runProjectChecks(container, files, { install: true })).toEqual([{ name: "install", passed: false }]);
+    expect(ran.length).toBe(2);
+  });
+
+  it("installs nothing, and stays offline, for a project with nothing to install", async () => {
+    const { container, ran } = fake();
+    expect(await runProjectChecks(container, { "package.json": manifest() }, { install: true })).toEqual([{ name: "tests", passed: true }]);
+    expect(ran.some((call) => call.argv.includes("install"))).toBe(false);
+    expect(ran[1]?.env?.npm_config_offline).toBe("true");
+  });
+
+  it("cannot have its own settings overridden by the caller's", async () => {
+    const { container, ran } = fake();
+    await runProjectChecks(container, { "package.json": manifest() }, { env: { CI: "false", npm_config_offline: "false", HOME: "/root" } });
+    expect(ran[1]?.env).toMatchObject({ CI: "true", npm_config_offline: "true", HOME: "/tmp" });
+  });
+
+  it("tells whether a project needs anything installed", () => {
+    expect(projectNeedsInstall(files)).toBe(true);
+    expect(projectNeedsInstall({ "package.json": manifest() })).toBe(false);
+    for (const unclear of [undefined, {}, { "a.js": "x" }, { "package.json": "not json" }, { "package.json": "[]" }]) expect(projectNeedsInstall(unclear)).toBeUndefined();
+  });
+
+  it("lets out only a read of the stock registry over HTTPS", () => {
+    expect(registryRequest("GET", "https://registry.npmjs.org/ms")).toBe("https://registry.npmjs.org/ms");
+    expect(registryRequest("HEAD", "https://registry.npmjs.org/@scope%2fname?write=true")).toBe("https://registry.npmjs.org/@scope%2fname?write=true");
+    expect(registryRequest("GET", "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz")).toBe("https://registry.npmjs.org/ms/-/ms-2.1.3.tgz");
+    for (const [method, address] of [
+      ["POST", "https://registry.npmjs.org/ms"],
+      ["PUT", "https://registry.npmjs.org/ms"],
+      ["DELETE", "https://registry.npmjs.org/ms"],
+      ["get", "https://registry.npmjs.org/ms"],
+      ["GET", "http://registry.npmjs.org/ms"],
+      ["GET", "https://registry.npmjs.org:8443/ms"],
+      ["GET", "https://user:pass@registry.npmjs.org/ms"],
+      ["GET", "https://registry.npmjs.org.evil.example/ms"],
+      ["GET", "https://evil.example/registry.npmjs.org"],
+      ["GET", "https://registry.yarnpkg.com/ms"],
+      ["GET", "not an address"],
+      ["GET", ""],
+    ] as const) {
+      expect(registryRequest(method, address), `${method} ${address}`).toBeUndefined();
+    }
   });
 });
 

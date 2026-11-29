@@ -6,9 +6,12 @@
  * a `CheckContainer`. This file decides what is run there and what counts as a
  * pass; it knows nothing about Cloudflare.
  *
- * First slice, on purpose narrow:
- *  - The container has no Internet access, so nothing can be installed. A
- *    project that declares any dependency is reported as not passed.
+ * On purpose narrow:
+ *  - By default the container has no Internet access, so nothing can be
+ *    installed, and a project that declares any dependency is reported as not
+ *    passed. Where the caller says the container can reach the npm registry
+ *    (and only that), dependencies are installed first, with every install
+ *    script switched off.
  *  - Only a Node project is understood: a `package.json` with a `test` script.
  *  - Nothing a check prints is passed on. Only its name and pass or fail.
  */
@@ -30,6 +33,41 @@ export const MAX_PROJECT_BYTES = 5 * 1024 * 1024;
 /** How long one check may run. `timeout` kills it after this. */
 export const DEFAULT_STEP_SECONDS = 120;
 const MAX_STEP_SECONDS = 600;
+/** How long installing the project's dependencies may take. */
+export const INSTALL_SECONDS = 300;
+/** The only host a container that installs may reach. */
+export const NPM_REGISTRY_HOST = "registry.npmjs.org";
+export const NPM_REGISTRY = `https://${NPM_REGISTRY_HOST}/`;
+
+/** True when the project declares anything to install. `undefined` when it cannot be told. */
+export function projectNeedsInstall(files: unknown): boolean | undefined {
+  if (!projectFilesOk(files)) return undefined;
+  try {
+    const manifest = JSON.parse(files["package.json"] ?? "") as unknown;
+    if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return undefined;
+    return declaresDependencies(manifest as Record<string, unknown>);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a request from the container may go out, when it may install: a
+ * read of the stock npm registry over HTTPS, and nothing else. The address is
+ * taken apart here and the request is made again from its parts, so nothing
+ * the container put in a header decides where it goes.
+ */
+export function registryRequest(method: string, address: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return undefined;
+  }
+  if (method !== "GET" && method !== "HEAD") return undefined;
+  if (url.protocol !== "https:" || url.hostname !== NPM_REGISTRY_HOST || url.port !== "" || url.username !== "" || url.password !== "") return undefined;
+  return `https://${NPM_REGISTRY_HOST}${url.pathname}${url.search}`;
+}
 
 const PLAIN_PATH = /^[A-Za-z0-9._@+ -]+(\/[A-Za-z0-9._@+ -]+)*$/;
 
@@ -90,7 +128,20 @@ function declaresDependencies(manifest: Record<string, unknown>): boolean {
  * It always reports at least one check, reports a check that could not be run
  * as not passed, stops at the first check that does not pass, and never throws.
  */
-export async function runProjectChecks(container: CheckContainer, files: unknown, options: { readonly stepSeconds?: number } = {}): Promise<readonly CheckResult[]> {
+export async function runProjectChecks(
+  container: CheckContainer,
+  files: unknown,
+  options: {
+    readonly stepSeconds?: number;
+    /**
+     * True where the container can reach a package registry and nothing else.
+     * Left out, a project that declares any dependency is not checked at all.
+     */
+    readonly install?: boolean;
+    /** Added to every command's environment, for example where the registry's certificate is. */
+    readonly env?: Readonly<Record<string, string>>;
+  } = {},
+): Promise<readonly CheckResult[]> {
   const failed = (name: string): readonly CheckResult[] => [{ name, passed: false }];
   if (!projectFilesOk(files)) return failed("setup");
   let manifest: unknown;
@@ -100,13 +151,24 @@ export async function runProjectChecks(container: CheckContainer, files: unknown
     return failed("setup");
   }
   if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return failed("setup");
-  // Nothing can be installed here, so a project that needs anything installed cannot be checked.
-  if (declaresDependencies(manifest as Record<string, unknown>)) return failed("install");
+  const needsInstall = declaresDependencies(manifest as Record<string, unknown>);
+  // Where nothing can be installed, a project that needs anything installed cannot be checked.
+  if (needsInstall && options.install !== true) return failed("install");
   const declared = scripts(manifest);
   if (typeof declared.test !== "string" || declared.test.trim() === "") return failed("tests");
 
   const seconds = String(Math.min(MAX_STEP_SECONDS, Math.max(1, Math.floor(options.stepSeconds ?? DEFAULT_STEP_SECONDS))));
-  const env = { CI: "true", HOME: "/tmp", NO_COLOR: "1", npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false", npm_config_offline: "true" };
+  const env = {
+    ...options.env,
+    CI: "true",
+    HOME: "/tmp",
+    NO_COLOR: "1",
+    npm_config_update_notifier: "false",
+    npm_config_fund: "false",
+    npm_config_audit: "false",
+    // Where nothing is installed, npm is told not to try the network at all.
+    ...(needsInstall ? {} : { npm_config_offline: "true" }),
+  };
   const exit = async (argv: readonly string[], more: { readonly cwd?: string; readonly stdin?: string } = {}): Promise<number> => {
     try {
       const result = await container.exec(argv, { ...more, env });
@@ -119,6 +181,14 @@ export async function runProjectChecks(container: CheckContainer, files: unknown
   if ((await exit(["node", "-e", WRITE_FILES_SCRIPT, WORKSPACE], { stdin: JSON.stringify(files) })) !== 0) return failed("setup");
 
   const results: CheckResult[] = [];
+  if (needsInstall) {
+    // `--ignore-scripts`: no package's install script is run, nor the project's own
+    // (the project owner's choice, 2026-11-29). The registry is the stock one, whatever
+    // the project's settings say.
+    const installed = (await exit(["timeout", "--kill-after=5", String(INSTALL_SECONDS), "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", NPM_REGISTRY], { cwd: WORKSPACE })) === 0;
+    results.push({ name: "install", passed: installed });
+    if (!installed) return results;
+  }
   // The linter first: it is the quicker of the two.
   const steps: (readonly [name: string, script: string])[] = [...(typeof declared.lint === "string" && declared.lint.trim() !== "" ? ([["lint", "lint"]] as const) : []), ["tests", "test"]];
   for (const [name, script] of steps) {
