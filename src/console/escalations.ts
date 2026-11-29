@@ -209,6 +209,8 @@ export interface HeldSetResult {
 export interface HeldChangeSet {
   readonly hash: string;
   readonly writes: readonly PlannedWrite[];
+  /** The dependencies the set adds or changes, as `npm:name` (FR-37). */
+  readonly newDependencies?: readonly string[];
   readonly result?: HeldSetResult;
 }
 
@@ -288,7 +290,7 @@ export interface RaiseInput {
   readonly context?: EscalationContext;
   readonly figures?: readonly CheckedFigure[];
   /** For `tier2_action`: the checked set and its hash. */
-  readonly changeSet?: { readonly hash: string; readonly writes: readonly PlannedWrite[] };
+  readonly changeSet?: { readonly hash: string; readonly writes: readonly PlannedWrite[]; readonly newDependencies?: readonly string[] };
   /** For a held change set: the signed-in user whose run asked for it. */
   readonly heldFor?: HeldFor;
 }
@@ -373,7 +375,7 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         ...(input.error === undefined ? {} : { error: input.error }),
         ...(input.report === undefined ? {} : { report: input.report }),
         ...(input.figures === undefined ? {} : { figures: input.figures }),
-        ...(held === undefined ? {} : { changeSet: { hash: held.hash, writes: held.writes.map((write) => ({ ...write })) } }),
+        ...(held === undefined ? {} : { changeSet: { hash: held.hash, writes: held.writes.map((write) => ({ ...write })), ...(held.newDependencies?.length ? { newDependencies: [...held.newDependencies] } : {}) } }),
         ...(held === undefined || input.heldFor === undefined ? {} : { heldFor: { user: input.heldFor.user } }),
         context,
         options,
