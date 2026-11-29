@@ -84,10 +84,27 @@ describe("scripts never install packages (FR-37, task 3.2.2)", () => {
   });
 
   it("refuses a file path that is not plain", async () => {
-    for (const path of ["../package.json", "/etc/passwd", "src\\a.ts", "src//a.ts", "src/./a.ts", "a\nb.ts", "", " a.ts"]) {
+    for (const path of ["../package.json", "/etc/passwd", "src\\a.ts", "src//a.ts", "src/./a.ts", "a\nb.ts", "", " a.ts", "[id]/../../a.ts", "$(id).ts", "a{b}.ts", "a*b.ts", "a`b`.ts", "a;b.ts"]) {
       const { commit, sent } = world();
       expect(await commit([push({ [path]: "x" })]), JSON.stringify(path)).toMatchObject({ status: "dropped", error: { code: "policy_denied" } });
       expect(sent).toEqual([]);
+    }
+  });
+
+  it("lets a change write a file whose name has the brackets web projects use, and checks it", async () => {
+    const { commit, sent, checked } = world();
+    const files = { "app/[id]/page.js": "x", "app/(shop)/[[...slug]]/page.js": "y" };
+    expect(await commit([push(files)])).toMatchObject({ status: "committed" });
+    expect(sent).toEqual(["push_files"]);
+    expect(checked.map((change) => change.files)).toEqual([files]);
+  });
+
+  it("still refuses a protected file or folder when brackets are in the path", async () => {
+    for (const path of ["app/[id]/package-lock.json", "(shop)/.github/workflows/ci.yml", "[x]/.npmrc", ".husky/[id]/pre-commit"]) {
+      const { commit, sent, checked } = world();
+      expect(await commit([push({ [path]: "anything" })]), path).toMatchObject({ status: "dropped", error: { code: "policy_denied", message: expect.stringContaining("a script may not write it") } });
+      expect(sent, path).toEqual([]);
+      expect(checked, path).toEqual([]);
     }
   });
 });

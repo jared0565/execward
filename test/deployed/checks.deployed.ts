@@ -97,6 +97,21 @@ describe("a project's checks in a real container (FR-37)", () => {
     expect(await checks({ "package.json": manifest({ test: "node hang.js" }), "hang.js": "setInterval(() => {}, 1000);\n" }, 5)).toEqual([{ name: "tests", passed: false }]);
   });
 
+  // The project owner's choice of 2026-11-29: file names with the brackets web projects use.
+  const bracketed = (expected: number) => ({
+    "package.json": manifest({ test: "node --test" }),
+    "src/app/[id]/(shop)/[[...slug]]/add.js": SOURCE,
+    "test/[id]/add.test.js": `const { test } = require("node:test");\nconst assert = require("node:assert");\nconst { add } = require("../../src/app/[id]/(shop)/[[...slug]]/add.js");\ntest("adds", () => { assert.strictEqual(add(2, 2), ${expected}); });\n`,
+  });
+
+  it("writes and runs a project whose file names have square and round brackets", SLOW, async () => {
+    expect(await checks(bracketed(4))).toEqual([{ name: "tests", passed: true }]);
+  });
+
+  it("really ran that project's test: the same files with a wrong answer do not pass", SLOW, async () => {
+    expect(await checks(bracketed(5))).toEqual([{ name: "tests", passed: false }]);
+  });
+
   it("gives the tests no way out to the Internet", SLOW, async () => {
     // The test passes only if the request fails.
     const probe = 'fetch("https://example.com/", { signal: AbortSignal.timeout(8000) }).then(() => process.exit(1), () => process.exit(0));\n';
