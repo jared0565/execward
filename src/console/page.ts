@@ -135,6 +135,8 @@ const showQueue = (body) => {
     if (item.changeSet) {
       const writes = item.changeSet.writes;
       card.append(el("p", "This run asks to make " + writes.length + (writes.length === 1 ? " write" : " writes") + ", in this order. Nothing has been sent. Each call is shown exactly as it will be sent. A character that cannot be seen is written out as its code."));
+      const added = item.changeSet.newDependencies || [];
+      if (added.length > 0) card.append(el("p", "It adds or changes " + (added.length === 1 ? "a dependency" : added.length + " dependencies") + ": " + added.join(", ") + ". Each new one is on this project's list. If you approve and the branch is later merged, that package's code runs wherever the project is installed."));
       const calls = el("ol", undefined, "calls");
       for (const write of writes) {
         const line = el("li");

@@ -21,7 +21,7 @@ const text = (args: unknown, key: string): string | undefined => {
   return typeof value === "string" ? value : undefined;
 };
 /** A made-up tool that writes files to a branch. No such tool exists in ExecWard yet. */
-const PUSH: CodeWriteRule = { path: "github_push_files", repository: (args) => text(args, "repository"), branch: (args) => text(args, "branch") };
+const PUSH: CodeWriteRule = { path: "github_push_files", repository: (args) => text(args, "repository"), branch: (args) => text(args, "branch"), files: (args) => (typeof args === "object" && args !== null ? ((args as Record<string, unknown>).files as Record<string, string> | undefined) : undefined) };
 const RULES = [PUSH];
 
 const push = (branch: unknown, repository: unknown = "acme/site", files: unknown = { "src/a.ts": "export const a = 1;" }) => ["github_push_files", { repository, branch, files }] as const;
@@ -182,7 +182,7 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
   });
 
   it("drops a code write where there is no gate: no gate, no code write", async () => {
-    const write: PlannedWrite = { index: 1, path: "github_push_files", server: "github", tool: "push_files", tier: 1, definitionHash: "a".repeat(64), argsJson: JSON.stringify({ repository: "acme/site", branch: "execward/x" }), policy: policyFingerprint(record("push_files", { tier: 1 })) };
+    const write: PlannedWrite = { index: 1, path: "github_push_files", server: "github", tool: "push_files", tier: 1, definitionHash: "a".repeat(64), argsJson: JSON.stringify({ repository: "acme/site", branch: "execward/x", files: {} }), policy: policyFingerprint(record("push_files", { tier: 1 })) };
     expect(await codeWriteProblem([write], undefined, RULES)).toMatchObject({ code: "policy_denied", message: expect.stringContaining("nothing here can run the project's tests first") });
     // Through the committer too, when the rule is the gate's own and the gate is then taken away.
     const store = memoryPolicyStore(RECORDS);

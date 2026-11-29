@@ -1,5 +1,5 @@
 /**
- * The gate on writes that change code (task 3.2.1, FR-37).
+ * The gate on writes that change code (tasks 3.2.1 and 3.2.2, FR-37).
  *
  * A change to a repository's code lands only on a branch, never on the default
  * branch, and only after the project's own tests and linters have passed on
@@ -11,11 +11,18 @@
  * The gate is asked once per change set, after the set's other checks and
  * before anything is sent or held. One failing check drops the whole set.
  *
+ * Dependencies (task 3.2.2): a script never installs a package, a change may
+ * add only a dependency that is on the project's list, and a change that adds
+ * or changes one is held for the owner whatever its tools' tiers are. Files
+ * that decide what gets installed, other than `package.json`, are not written
+ * at all.
+ *
  * Running a project's tests needs somewhere to run them, which a Worker is
  * not. So the runner is handed in. This file decides what must be true; it
  * does not know how tests are run.
  */
 import type { ExecWardError } from "../contracts/errors";
+import { canonicalJson } from "../registry/definition";
 import type { PlannedWrite } from "./change-set";
 
 /** Every branch ExecWard writes starts with this, so its branches can be told from a person's at a glance. */
@@ -30,6 +37,12 @@ export interface CodeWriteRule {
   repository(args: unknown): string | undefined;
   /** The branch the call writes to, or `undefined` when the arguments do not say. */
   branch(args: unknown): string | undefined;
+  /**
+   * Every file the call writes, as path to the file's whole new text, or `undefined`
+   * when the arguments do not say. A tool whose writes cannot be read this way cannot
+   * be a code-write tool: what it does to the dependencies could not be checked.
+   */
+  files(args: unknown): Readonly<Record<string, string>> | undefined;
 }
 
 /**
@@ -40,11 +53,19 @@ export interface CodeWriteRule {
  */
 export const CODE_WRITE_RULES: readonly CodeWriteRule[] = [];
 
+/**
+ * Tools that install packages. Empty: no such tool exists, and none should. A set
+ * with a call to one is dropped (FR-37: scripts never install packages).
+ */
+export const PACKAGE_INSTALL_PATHS: readonly string[] = [];
+
 /** One code change to one branch of one repository: the writes of a set that go there, in order. */
 export interface CodeChange {
   readonly repository: string;
   readonly branch: string;
   readonly writes: readonly PlannedWrite[];
+  /** Each file the change writes, as it will stand after the last write to it. */
+  readonly files: Readonly<Record<string, string>>;
 }
 
 export interface CheckResult {
@@ -56,6 +77,8 @@ export interface CheckResult {
 export interface CodeWriteGate {
   /** Defaults to `CODE_WRITE_RULES`. Only tests pass their own. */
   readonly rules?: readonly CodeWriteRule[];
+  /** Defaults to `PACKAGE_INSTALL_PATHS`. Only tests pass their own. */
+  readonly installPaths?: readonly string[];
   /** The repository's default branch, read now. Failing, the set is dropped. */
   defaultBranch(repository: string): Promise<string>;
   /**
@@ -64,6 +87,17 @@ export interface CodeWriteGate {
    * report a check that could not be run as not passed.
    */
   runChecks(change: CodeChange): Promise<readonly CheckResult[]>;
+  /**
+   * A file's text where the change will land: on the branch if it exists, otherwise
+   * on what the branch will start from. `undefined` when there is no such file.
+   * Without this, a change to `package.json` is dropped.
+   */
+  currentFile?(repository: string, branch: string, path: string): Promise<string | undefined>;
+  /**
+   * The dependencies the project may add, as `npm:name`. Empty, or left out, allows
+   * none (FR-37).
+   */
+  dependencyAllowlist?(repository: string): Promise<readonly string[]>;
 }
 
 function refused(code: ExecWardError["code"], why: string): ExecWardError {
@@ -96,74 +130,239 @@ function repositoryNamed(repository: unknown): repository is string {
   return parts.length === 2 && parts.every((part) => /^[A-Za-z0-9._-]+$/.test(part) && !/^\.+$/.test(part));
 }
 
+/** Path to text, every path plain: no `..`, no leading slash, no backslash, nothing unprintable. */
+function filesNamed(files: unknown): files is Readonly<Record<string, string>> {
+  if (typeof files !== "object" || files === null || Array.isArray(files)) return false;
+  return Object.entries(files).every(
+    ([path, text]) => typeof text === "string" && path.length <= 400 && /^[A-Za-z0-9._@+ -]+(\/[A-Za-z0-9._@+ -]+)*$/.test(path) && !path.split("/").some((part) => /^\.+$/.test(part) || part.trim() !== part),
+  );
+}
+
+/**
+ * Files that decide what gets installed or what CI runs, and that are not read
+ * here closely enough to be let through. Lock files are among them: one can
+ * point an allowed name at any download. A change to any of these is refused.
+ */
+const NOT_WRITTEN = new Set([
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "bun.lock",
+  "bun.lockb",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pnpmfile.cjs",
+  "requirements.txt",
+  "constraints.txt",
+  "pyproject.toml",
+  "pipfile",
+  "pipfile.lock",
+  "poetry.lock",
+  "uv.lock",
+  "setup.py",
+  "setup.cfg",
+  "cargo.toml",
+  "cargo.lock",
+  "go.mod",
+  "go.sum",
+  "gemfile",
+  "gemfile.lock",
+  "composer.json",
+  "composer.lock",
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
+  "packages.config",
+  "dockerfile",
+]);
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
+/** Fields that send a dependency somewhere other than where its name says. */
+const REDIRECTING_FIELDS = ["overrides", "resolutions", "pnpm", "bundleDependencies", "bundledDependencies", "workspaces", "packageManager", "publishConfig"] as const;
+const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+/** A version number with an optional `^` or `~`. Not a tag, a range of several parts, an address, a path or another package's name. */
+const PLAIN_VERSION = /^[\^~]?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+
+function notWritten(path: string): boolean {
+  const lower = path.toLowerCase();
+  const name = lower.slice(lower.lastIndexOf("/") + 1);
+  return NOT_WRITTEN.has(name) || /^requirements.*\.txt$/.test(name) || /\.(csproj|fsproj|vbproj)$/.test(name) || /^dockerfile\./.test(name) || lower.startsWith(".github/") || lower.includes("/.github/");
+}
+
+/** A `package.json` as an object. A missing file is an empty one. `undefined` when the text is not one. */
+function manifest(text: string | undefined): Record<string, unknown> | undefined {
+  if (text === undefined) return {};
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function dependencyTable(value: unknown): Map<string, string> | undefined {
+  if (value === undefined) return new Map();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const table = new Map<string, string>();
+  for (const [name, version] of Object.entries(value)) {
+    if (typeof version !== "string") return undefined;
+    table.set(name, version);
+  }
+  return table;
+}
+
+/**
+ * What one change does to the project's dependencies. A string is why the
+ * change is refused. Otherwise, the dependencies it adds or changes, as
+ * `npm:name`: any at all and the set is held for the owner.
+ */
+async function dependencyChanges(change: CodeChange, gate: CodeWriteGate): Promise<string | readonly string[]> {
+  const touched = new Set<string>();
+  let allowed: ReadonlySet<string> | undefined;
+  for (const [path, text] of Object.entries(change.files)) {
+    if (notWritten(path)) return `"${path}" decides what is installed or what CI runs, and a script may not write it`;
+    if (path.toLowerCase().slice(path.lastIndexOf("/") + 1) !== "package.json") continue;
+    const next = manifest(text);
+    if (next === undefined) return `the new "${path}" cannot be read`;
+    if (!gate.currentFile) return "nothing here can tell which dependencies are new";
+    let before: Record<string, unknown> | undefined;
+    try {
+      before = manifest(await gate.currentFile(change.repository, change.branch, path));
+    } catch {
+      before = undefined;
+    }
+    if (before === undefined) return `"${path}" as it stands cannot be read, so new dependencies cannot be told from old`;
+    for (const field of REDIRECTING_FIELDS) {
+      if (canonicalJson(next[field] ?? null) !== canonicalJson(before[field] ?? null)) return `"${field}" in "${path}" may not be changed by a script`;
+    }
+    // A name counts as already there only in the table it is in now.
+    for (const field of DEPENDENCY_FIELDS) {
+      const now = dependencyTable(next[field]);
+      const was = dependencyTable(before[field]);
+      if (now === undefined || was === undefined) return `"${field}" in "${path}" cannot be read`;
+      for (const [name, version] of now) {
+        if (was.get(name) === version) continue;
+        if (!NPM_NAME.test(name) || name.length > 214) return `a dependency in "${path}" has a name that is not a plain package name`;
+        if (!PLAIN_VERSION.test(version)) return `the dependency "${name}" must name a plain version number, not a tag, a range, an address or another package`;
+        if (!was.has(name)) {
+          if (allowed === undefined) {
+            try {
+              allowed = new Set((await gate.dependencyAllowlist?.(change.repository)) ?? []);
+            } catch {
+              return "the list of dependencies this project may add could not be read";
+            }
+          }
+          if (!allowed.has(`npm:${name}`)) return `the dependency "${name}" is not on the list this project may add. Use what the project already has, or ask the owner to add it to the list`;
+        }
+        touched.add(`npm:${name}`);
+      }
+    }
+  }
+  return [...touched].sort();
+}
+
 /** The set's code writes, grouped by repository and branch, in the order the script made them. */
 export function codeChanges(writes: readonly PlannedWrite[], rules: readonly CodeWriteRule[]): { readonly changes: CodeChange[]; readonly unplaced: PlannedWrite[] } {
   const byPath = new Map(rules.map((rule) => [rule.path, rule]));
-  const changes = new Map<string, { repository: string; branch: string; writes: PlannedWrite[] }>();
+  const changes = new Map<string, { repository: string; branch: string; writes: PlannedWrite[]; files: Record<string, string> }>();
   const unplaced: PlannedWrite[] = [];
   for (const write of writes) {
     const rule = byPath.get(write.path);
     if (rule === undefined) continue;
     let repository: string | undefined;
     let branch: string | undefined;
+    let files: Readonly<Record<string, string>> | undefined;
     try {
       const args = JSON.parse(write.argsJson) as unknown;
       repository = rule.repository(args);
       branch = rule.branch(args);
+      files = rule.files(args);
     } catch {
       repository = undefined;
     }
-    if (!repositoryNamed(repository) || typeof branch !== "string") {
+    if (!repositoryNamed(repository) || typeof branch !== "string" || !filesNamed(files)) {
       unplaced.push(write);
       continue;
     }
     const key = `${repository}\n${branch}`;
-    const change = changes.get(key) ?? { repository, branch, writes: [] };
+    const change = changes.get(key) ?? { repository, branch, writes: [], files: {} };
     change.writes.push(write);
+    // A later write to the same file replaces an earlier one.
+    for (const [path, text] of Object.entries(files)) change.files[path] = text;
     changes.set(key, change);
   }
   return { changes: [...changes.values()], unplaced };
 }
 
+export interface CodeWriteVerdict {
+  /** Why the set is dropped. */
+  readonly problem?: ExecWardError;
+  /** The dependencies the set adds or changes, as `npm:name`. Any at all and the set needs the owner's approval. */
+  readonly newDependencies: readonly string[];
+}
+
 /**
- * Asks the gate about one change set. `undefined` means the set may go on;
- * an error means it is dropped. A set with no code write in it is not asked
- * anything. With a code write and no gate, the set is dropped: no gate, no
- * code write. It never throws.
+ * Asks the gate about one change set. A set with no code write and no install
+ * in it is not asked anything. With a code write and no gate, the set is
+ * dropped: no gate, no code write. It never throws.
  */
-export async function codeWriteProblem(writes: readonly PlannedWrite[], gate: CodeWriteGate | undefined, rules: readonly CodeWriteRule[] = gate?.rules ?? CODE_WRITE_RULES): Promise<ExecWardError | undefined> {
+export async function checkCodeWrites(writes: readonly PlannedWrite[], gate: CodeWriteGate | undefined, rules: readonly CodeWriteRule[] = gate?.rules ?? CODE_WRITE_RULES): Promise<CodeWriteVerdict> {
+  const stop = (code: ExecWardError["code"], why: string): CodeWriteVerdict => ({ problem: refused(code, why), newDependencies: [] });
+  // FR-37: scripts never install packages.
+  const installs = new Set(gate?.installPaths ?? PACKAGE_INSTALL_PATHS);
+  const install = writes.find((write) => installs.has(write.path));
+  if (install) return stop("policy_denied", `write ${install.index}, to "${install.path}", installs packages, and a script never installs a package`);
+
   const { changes, unplaced } = codeChanges(writes, rules);
-  if (changes.length === 0 && unplaced.length === 0) return undefined;
+  if (changes.length === 0 && unplaced.length === 0) return { newDependencies: [] };
   const first = unplaced[0];
-  if (first) return refused("policy_denied", `write ${first.index}, to "${first.path}", changes code but does not say which repository and branch`);
-  if (gate === undefined) return refused("policy_denied", "it changes code, and nothing here can run the project's tests first");
+  if (first) return stop("policy_denied", `write ${first.index}, to "${first.path}", changes code but does not say plainly which repository, branch and files`);
+  if (gate === undefined) return stop("policy_denied", "it changes code, and nothing here can run the project's tests first");
 
   for (const change of changes) {
     let defaultBranch: string;
     try {
       defaultBranch = await gate.defaultBranch(change.repository);
     } catch {
-      return refused("policy_denied", "the repository's default branch could not be read, so no branch can be told from it");
+      return stop("policy_denied", "the repository's default branch could not be read, so no branch can be told from it");
     }
-    if (typeof defaultBranch !== "string" || defaultBranch === "") return refused("policy_denied", "the repository's default branch could not be read, so no branch can be told from it");
+    if (typeof defaultBranch !== "string" || defaultBranch === "") return stop("policy_denied", "the repository's default branch could not be read, so no branch can be told from it");
     const problem = branchProblem(change.branch, defaultBranch);
-    if (problem) return refused("policy_denied", problem);
+    if (problem) return stop("policy_denied", problem);
   }
-  // Every branch is settled before any check is run: a set that could never be sent runs nothing.
+  // Dependencies next: cheap, and a set that could never be sent runs nothing.
+  const newDependencies = new Set<string>();
+  for (const change of changes) {
+    let found: string | readonly string[];
+    try {
+      found = await dependencyChanges(change, gate);
+    } catch {
+      found = "its dependencies could not be checked";
+    }
+    if (typeof found === "string") return stop("policy_denied", found);
+    for (const name of found) newDependencies.add(name);
+  }
   for (const change of changes) {
     let results: readonly CheckResult[];
     try {
       results = await gate.runChecks(change);
     } catch {
       // The runner's own words are not passed on.
-      return refused("upstream_error", "the project's tests and linters could not be run");
+      return stop("upstream_error", "the project's tests and linters could not be run");
     }
-    if (!Array.isArray(results) || results.length === 0) return refused("upstream_error", "the project's tests and linters could not be run");
+    if (!Array.isArray(results) || results.length === 0) return stop("upstream_error", "the project's tests and linters could not be run");
     const failed = results.filter((result) => result.passed !== true).map((result) => String(result.name).replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 40));
     if (failed.length > 0) {
       // Retryable: the model can change the code and ask again.
-      return refused("assertion_failed", `the change to branch "${change.branch}" did not pass the project's checks (${failed.slice(0, 5).join(", ")}). Nothing reached the branch`);
+      return stop("assertion_failed", `the change to branch "${change.branch}" did not pass the project's checks (${failed.slice(0, 5).join(", ")}). Nothing reached the branch`);
     }
   }
-  return undefined;
+  return { newDependencies: [...newDependencies].sort() };
+}
+
+/** Only the reason a set is dropped, for callers that need no more. */
+export async function codeWriteProblem(writes: readonly PlannedWrite[], gate: CodeWriteGate | undefined, rules?: readonly CodeWriteRule[]): Promise<ExecWardError | undefined> {
+  return (await checkCodeWrites(writes, gate, rules)).problem;
 }

@@ -16,7 +16,7 @@ import type { ExecWardError } from "../contracts/errors";
 import type { PolicyRecord } from "../contracts/policy";
 import { DefinitionChangedError } from "../registry/definition";
 import { changeSetHash, changeSetProblems, needsApproval, type PlannedWrite } from "./change-set";
-import { codeWriteProblem, type CodeWriteGate } from "./code-writes";
+import { checkCodeWrites, type CodeWriteGate } from "./code-writes";
 import type { WriteLedger } from "./write-ledger";
 
 /** One write that was sent and accepted. Nothing of the tool's answer is kept but its size. */
@@ -39,7 +39,13 @@ export type CommitOutcome =
    * Every check passed, and the set needs the owner's approval before it is sent
    * (FR-11). Nothing was written. `writes` is the set as it was checked and hashed.
    */
-  | { readonly status: "held"; readonly hash: string; readonly writes: readonly PlannedWrite[] }
+  | {
+      readonly status: "held";
+      readonly hash: string;
+      readonly writes: readonly PlannedWrite[];
+      /** The dependencies the set adds or changes, as `npm:name` (FR-37). */
+      readonly newDependencies?: readonly string[];
+    }
   /**
    * Sending stopped at write `failedAt`. Those in `done` were made and stand; that
    * one may or may not have been made; none after it was sent.
@@ -111,14 +117,15 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
 
   // FR-37: a set that changes code is sent, or held for the owner, only once its branch is
   // one ExecWard may write and the project's tests and linters have passed on the change.
-  const codeProblem = await codeWriteProblem(writes, deps.codeWrites);
-  if (codeProblem) return { status: "dropped", error: codeProblem };
+  const code = await checkCodeWrites(writes, deps.codeWrites);
+  if (code.problem) return { status: "dropped", error: code.problem };
 
   if (approval !== undefined) {
     // FR-30: only the set the owner was shown is sent. Anything else, however alike, is not.
     if (approval.hash !== hash) return dropped("policy_denied", "it is not the change set that was approved");
-  } else if (needsApproval(writes)) {
-    return { status: "held", hash, writes: [...writes] };
+  } else if (needsApproval(writes) || code.newDependencies.length > 0) {
+    // FR-37: a new dependency is the owner's to approve, whatever tier its tool is.
+    return { status: "held", hash, writes: [...writes], ...(code.newDependencies.length > 0 ? { newDependencies: code.newDependencies } : {}) };
   }
 
   const done: CommittedWrite[] = [];

@@ -138,6 +138,8 @@ export interface CodeToolDeps {
     /** The hash of the set as it was checked. The owner's approval is bound to it (FR-30). */
     readonly hash: string;
     readonly writes: readonly PlannedWrite[];
+    /** The dependencies the set adds or changes, as `npm:name` (FR-37). The owner must be shown them. */
+    readonly newDependencies?: readonly string[];
   }) => Promise<string>;
   /** True where a script can ask what became of a held set (the broker's `heldWrites`). The model is then told how. */
   readonly heldWritesCanBeAsked?: boolean;
@@ -768,7 +770,7 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
         let heldAs: string | undefined;
         if (outcome.status === "held") {
           try {
-            heldAs = await deps.onWritesHeld?.({ runId, project: input.data.project, report: report([]), hash: outcome.hash, writes: outcome.writes });
+            heldAs = await deps.onWritesHeld?.({ runId, project: input.data.project, report: report([]), hash: outcome.hash, writes: outcome.writes, ...(outcome.newDependencies ? { newDependencies: outcome.newDependencies } : {}) });
           } catch {
             heldAs = undefined;
           }

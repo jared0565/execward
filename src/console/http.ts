@@ -53,6 +53,8 @@ export interface QueueItemView {
     /** Sent back with an approval, so that what was read is what is approved. */
     readonly hash: string;
     readonly writes: readonly { readonly index: number; readonly path: string; readonly server: string; readonly tool: string; readonly tier: number; readonly arguments: string }[];
+    /** The dependencies the set adds or changes, kept only if they are plain package names. */
+    readonly newDependencies?: readonly string[];
   };
   readonly safeAction: string;
   readonly recommended: { readonly optionId: string; readonly rule: string };
@@ -77,6 +79,7 @@ export function queueItemView(item: EscalationItem): QueueItemView {
           changeSet: {
             hash: item.changeSet.hash,
             writes: item.changeSet.writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, arguments: renderArguments(write.argsJson) })),
+            ...(item.changeSet.newDependencies?.length ? { newDependencies: item.changeSet.newDependencies.filter((name) => /^npm:[a-z0-9@/._-]{1,214}$/.test(name)).slice(0, 50) } : {}),
           },
         }),
     safeAction: item.safeAction,
