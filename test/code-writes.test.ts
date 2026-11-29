@@ -162,16 +162,25 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
     expect(JSON.stringify(outcome)).not.toContain("owes money");
   });
 
-  it("runs the checks once for each branch a set writes, with that branch's writes in order", async () => {
+  it("runs the checks once for each branch a set writes", async () => {
     const { commit, checked, sent } = world();
-    const outcome = await commit([push("execward/a", "acme/site", { "a.ts": "1" }), push("execward/b", "acme/site", { "b.ts": "2" }), push("execward/a", "acme/site", { "c.ts": "3" }), push("execward/a", "acme/docs", { "d.md": "4" })]);
+    const outcome = await commit([push("execward/a", "acme/site", { "a.ts": "1" }), push("execward/b", "acme/site", { "b.ts": "2" }), push("execward/a", "acme/docs", { "d.md": "4" })]);
     expect(outcome).toMatchObject({ status: "committed" });
     expect(checked.map((change) => [change.repository, change.branch, change.writes.map((write) => write.index)])).toEqual([
-      ["acme/site", "execward/a", [1, 3]],
+      ["acme/site", "execward/a", [1]],
       ["acme/site", "execward/b", [2]],
-      ["acme/docs", "execward/a", [4]],
+      ["acme/docs", "execward/a", [3]],
     ]);
-    expect(sent.length).toBe(4);
+    expect(sent.length).toBe(3);
+  });
+
+  it("drops a set that writes to one branch more than once: an earlier write would land unchecked", async () => {
+    const { commit, checked, sent } = world();
+    expect(await commit([push("execward/a", "acme/site", { "a.ts": "1" }), push("execward/a", "acme/site", { "c.ts": "3" })])).toMatchObject({ status: "dropped", error: { code: "policy_denied", message: expect.stringContaining("more than once") } });
+    // The same repository in other capitals is the same repository.
+    expect(await commit([push("execward/a", "acme/site", { "a.ts": "1" }), push("execward/a", "Acme/SITE", { "c.ts": "3" })])).toMatchObject({ status: "dropped", error: { code: "policy_denied", message: expect.stringContaining("more than once") } });
+    expect(checked).toEqual([]);
+    expect(sent).toEqual([]);
   });
 
   it("drops the whole set when one of several branches is not allowed, before running anything", async () => {

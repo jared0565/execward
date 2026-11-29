@@ -177,7 +177,24 @@ const NOT_WRITTEN = new Set([
   "build.gradle.kts",
   "packages.config",
   "dockerfile",
+  "bunfig.toml",
+  "deno.json",
+  "deno.jsonc",
+  "deno.lock",
+  // Git settings that pull in other code or run it.
+  ".gitmodules",
+  ".gitattributes",
+  // CI that is not GitHub's.
+  ".gitlab-ci.yml",
+  "jenkinsfile",
+  "azure-pipelines.yml",
+  "bitbucket-pipelines.yml",
+  ".travis.yml",
+  "appveyor.yml",
+  ".drone.yml",
 ]);
+/** Folders a script may not write into: CI of several kinds, Git hooks, and package managers' own programs. */
+const NOT_WRITTEN_FOLDERS = [".github", ".circleci", ".buildkite", ".gitlab", ".husky", ".yarn", ".devcontainer", ".git"];
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 /** Fields that send a dependency somewhere other than where its name says. */
 const REDIRECTING_FIELDS = ["overrides", "resolutions", "pnpm", "bundleDependencies", "bundledDependencies", "workspaces", "packageManager", "publishConfig"] as const;
@@ -188,7 +205,7 @@ const PLAIN_VERSION = /^[\^~]?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 function notWritten(path: string): boolean {
   const lower = path.toLowerCase();
   const name = lower.slice(lower.lastIndexOf("/") + 1);
-  return NOT_WRITTEN.has(name) || /^requirements.*\.txt$/.test(name) || /\.(csproj|fsproj|vbproj)$/.test(name) || /^dockerfile\./.test(name) || lower.startsWith(".github/") || lower.includes("/.github/");
+  return NOT_WRITTEN.has(name) || /^requirements.*\.txt$/.test(name) || /\.(csproj|fsproj|vbproj)$/.test(name) || /^dockerfile\./.test(name) || lower.split("/").slice(0, -1).some((folder) => NOT_WRITTEN_FOLDERS.includes(folder));
 }
 
 /** A `package.json` as an object. A missing file is an empty one. `undefined` when the text is not one. */
@@ -286,7 +303,8 @@ export function codeChanges(writes: readonly PlannedWrite[], rules: readonly Cod
       unplaced.push(write);
       continue;
     }
-    const key = `${repository}\n${branch}`;
+    // GitHub takes a repository's name in any mix of capitals, so one key for all of them.
+    const key = `${repository.toLowerCase()}\n${branch}`;
     const change = changes.get(key) ?? { repository, branch, writes: [], files: {} };
     change.writes.push(write);
     // A later write to the same file replaces an earlier one.
@@ -320,6 +338,10 @@ export async function checkCodeWrites(writes: readonly PlannedWrite[], gate: Cod
   const first = unplaced[0];
   if (first) return stop("policy_denied", `write ${first.index}, to "${first.path}", changes code but does not say plainly which repository, branch and files`);
   if (gate === undefined) return stop("policy_denied", "it changes code, and nothing here can run the project's tests first");
+  // Each write is sent as it is, in order, so an earlier one would reach the branch before a
+  // later one put it right. Only the last state is checked, so only one state is allowed.
+  const several = changes.find((change) => change.writes.length > 1);
+  if (several) return stop("policy_denied", `it writes to branch "${several.branch}" more than once. Put every file for one branch in one write, so that what is checked is what is written`);
 
   for (const change of changes) {
     let defaultBranch: string;
