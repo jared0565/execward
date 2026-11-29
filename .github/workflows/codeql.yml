@@ -1,0 +1,35 @@
+name: Code scanning
+
+# A second, independent reader of the source for security faults: GitHub's CodeQL,
+# free for a public repository. Added 2026-11-29 when the project owner chose free
+# services over a paid human review for now (task G.10). It is not a substitute for
+# that review: it reads source for known patterns and does not attack a running system.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 5 * * 3" # Wednesdays, 05:41 UTC: new queries find old faults
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To file what it finds under the repository's Security tab. Nothing else is granted.
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          # The wider set of security queries, not only the default few.
+          queries: security-extended
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:javascript-typescript"
