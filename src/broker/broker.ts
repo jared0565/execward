@@ -23,7 +23,7 @@ import { CALL_LIMITS, CIRCUIT_BREAKER } from "../limits";
 import type { SandboxHost } from "../executor";
 import { DefinitionChangedError } from "../registry/definition";
 import { pathAllowed, urlAllowed } from "./allowlists";
-import { argumentsJson, CHANGE_SET_LIMITS, dryRunAnswer, HELD_WRITES_PATH, type PlannedWrite } from "./change-set";
+import { argumentsJson, CHANGE_SET_LIMITS, dryRunAnswer, HELD_WRITES_PATH, policyFingerprint, type PlannedWrite } from "./change-set";
 import { commitChangeSet, type CommitOutcome } from "./commit";
 import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
@@ -454,7 +454,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         const argsJson = argumentsJson(args);
         // The script's own mistake, like any other bad argument.
         if (argsJson === undefined) throw new Error("schema_invalid: the arguments are not valid JSON data");
-        const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson };
+        const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record) };
         planned.push(write);
         return dryRunAnswer(write.index);
       }

@@ -90,6 +90,19 @@ to a reviewed commit).
 
 Not shown by a run: the release workflow, which runs only when a version tag is pushed.
 
+## One finding on the approval code, fixed on 2026-11-29
+
+The review raised one finding on PR 140 (tasks 3.1.4 and 3.1.5). It was real and cheap,
+so it was fixed on the rule the project owner set for the first six. It could not
+happen in production, where writes are off.
+
+| Finding | What it said | Fix |
+|---|---|---|
+| `02f1062407e1` | A held set was checked again at approval for its tools' definitions, tiers and caller rules, but not for the rest of each tool's policy. A write could go to a destination removed from the allowlist after the set was held | Each recorded write keeps its tool's whole policy record as it was when the call was checked. If any of it differs when the set is to be sent, the set is dropped. Stricter than the finding asked: any change drops the set, including one that would have widened what is allowed |
+
+The same pass of the review added 14 surviving test mutants on
+`scripts/restore-drill.ts`. They measure test strength and are not faults.
+
 ## The other 108
 
 106 are test mutants that survived: a number or a condition was changed and no test

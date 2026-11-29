@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { auditLog, memoryAuditStore, type AuditLog } from "../src/audit/log";
 import { brokerHost, type BrokerDeps, type Upstream } from "../src/broker/broker";
-import { argumentsJson, CHANGE_SET_LIMITS, changeSetHash, changeSetProblems, DRY_RUN_NOTE, type PlannedWrite } from "../src/broker/change-set";
+import { argumentsJson, CHANGE_SET_LIMITS, changeSetHash, changeSetProblems, DRY_RUN_NOTE, policyFingerprint, type PlannedWrite } from "../src/broker/change-set";
 import { memoryPolicyStore, pathOf, type PolicyStore } from "../src/broker/policy-store";
 import { memoryQuotaStore } from "../src/broker/quotas";
 import { quotaWriteLedger } from "../src/broker/write-ledger";
@@ -307,9 +307,24 @@ describe("the checks on a change set as a whole", () => {
     tier: 1,
     definitionHash: "a".repeat(64),
     argsJson,
+    policy: policyFingerprint(record("create_issue", { tier: 1 })),
     ...overrides,
   });
   const current = new Map([["github_create_issue", record("create_issue", { tier: 1 })]]);
+
+  it("refuses a set when anything in a tool's policy changed after the call was checked", () => {
+    const base = record("create_issue", { tier: 1 });
+    for (const change of [{ destinationAllowlist: ["example.org"] }, { outbound: true }, { sensitive: true }, { dataClass: "confidential" as const }, { quotas: { callsPerDay: 1 } }]) {
+      const problems = changeSetProblems([write(1, "{}")], new Map([["github_create_issue", { ...base, ...change }]]));
+      expect(problems, JSON.stringify(change)).toEqual([{ code: "policy_denied", message: 'the policy for "github_create_issue" changed after the write was recorded' }]);
+    }
+    // The same record with its fields in another order is not a change.
+    const reordered = Object.fromEntries(Object.entries(base).reverse()) as typeof base;
+    expect(changeSetProblems([write(1, "{}")], new Map([["github_create_issue", reordered]]))).toEqual([]);
+    // A write that carries no record of its policy is refused, not waved through.
+    const bare = { ...write(1, "{}"), policy: undefined } as unknown as PlannedWrite;
+    expect(changeSetProblems([bare], current).map((problem) => problem.code)).toEqual(["policy_denied"]);
+  });
 
   it("finds nothing wrong with a small set whose tools are unchanged", () => {
     expect(changeSetProblems([write(1, '{"title":"a"}'), write(2, '{"title":"b"}')], current)).toEqual([]);
