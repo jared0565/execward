@@ -21,6 +21,7 @@ import { memoryMetricsSink } from "../src/metrics/metrics";
 import { DefinitionChangedError } from "../src/registry/definition";
 import { codeToolService } from "../src/service";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -58,7 +59,7 @@ function world(options: { readonly committer?: boolean } = {}) {
   const commitHeldSet: HeldSetCommitter = (held) =>
     commitChangeSet(
       held.writes,
-      { store: policy, upstream, definitionFor: () => state.definition(), control: callGate(control, held.project), ledger: quotaWriteLedger(quota, { project: held.project, runId: held.runId }, now) },
+      { store: policy, door: openDoor(upstream), definitionFor: () => state.definition(), control: callGate(control, held.project), ledger: quotaWriteLedger(quota, { project: held.project, runId: held.runId }, now) },
       { hash: held.hash },
     );
   const queue = escalationQueue({ store: escalations, control, audit, now, newId: () => `held${++ids}aBcDeFgHiJkLmNoPqRsT`, ...(options.committer === false ? {} : { commitHeldSet }) });
@@ -73,7 +74,7 @@ function world(options: { readonly committer?: boolean } = {}) {
       store: policy,
       upstream,
       definitionFor: () => state.definition(),
-      writes: "record",
+      writes: "record", writeDoor: openDoor(upstream),
       control: callGate(control, "demo"),
       ledger: quotaWriteLedger(quota, { project: "demo", runId }, now),
     });
@@ -358,7 +359,7 @@ describe("an approval is bound to the exact calls (FR-30, task 3.1.5)", () => {
   it("refuses, in the committer itself, an approval that names another set", async () => {
     const { heldRun, policy, upstream, quota, sent } = world();
     const { item } = await heldRun([MERGE]);
-    const deps = { store: policy, upstream, definitionFor: async () => DEFINITION, ledger: quotaWriteLedger(quota, { project: "demo", runId: "run-9" }, () => START) };
+    const deps = { store: policy, door: openDoor(upstream), definitionFor: async () => DEFINITION, ledger: quotaWriteLedger(quota, { project: "demo", runId: "run-9" }, () => START) };
     expect(await commitChangeSet(item.changeSet?.writes ?? [], deps, { hash: "f".repeat(64) })).toMatchObject({ status: "dropped", error: { code: "policy_denied", message: expect.stringContaining("it is not the change set that was approved") } });
     // With no approval at all it is handed back to wait, never sent.
     expect(await commitChangeSet(item.changeSet?.writes ?? [], deps)).toMatchObject({ status: "held" });
@@ -465,6 +466,7 @@ describe("production does not record writes yet (task 3.1.3 turns it on)", () =>
         requireKnownProject: false,
         // Chosen, not left out: writes are refused here, as they were before task 3.1.3.
         writes: "off",
+        effectOf: "unchecked",
         policy: memoryPolicyStore(RECORDS),
         projects: memoryProjectStore([{ project: "demo", dataClass: "internal" }]),
         quotas: memoryQuotaStore(),

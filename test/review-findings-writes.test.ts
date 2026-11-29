@@ -25,6 +25,7 @@ import { GITHUB_API, githubGetJson, MAX_GITHUB_REPLY_BYTES } from "../src/connec
 import type { PolicyRecord } from "../src/contracts/policy";
 import type { Executor } from "../src/executor";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const HOUR = 3_600_000;
 const START = 1_800_000_000_000;
@@ -190,7 +191,7 @@ describe("F3: asking the ledger about a write changes nothing", () => {
     expect(await quotaWriteLedger(quota, { project: "demo", runId: "run-0" }, () => START).begin(writes[0] as PlannedWrite)).toBe("new");
     const outcome = await commitChangeSet(writes, {
       store: { get: async (path) => records.find((entry) => pathOf(entry) === path) },
-      upstream: async ({ record: called }) => (sent.push(called.tool), { ok: true }),
+      door: openDoor(async ({ record: called }) => (sent.push(called.tool), { ok: true })),
       definitionFor: async () => DEFINITION,
       ledger: quotaWriteLedger(quota, { project: "demo", runId: "run-1" }, () => START),
     });
@@ -250,7 +251,7 @@ describe("F7: a tool's record changed while the project's checks ran is not miss
       // The checks take minutes. The change is made while they run.
       runChecks: async () => (change(state), [{ name: "tests", passed: true }]),
     };
-    const host = brokerHost({ store: policy, upstream, definitionFor: async () => state.definition, writes: "record", ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START), codeWrites: gate });
+    const host = brokerHost({ store: policy, upstream, definitionFor: async () => state.definition, writes: "record", writeDoor: openDoor(upstream), ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START), codeWrites: gate });
     await host.callTool("github_push_files", { repository: "acme/site", branch: "execward/fix", files: { "a.js": "1" } });
     await host.close?.();
     return { outcome: await host.commitWrites(), sent };
@@ -289,7 +290,7 @@ describe("F8: what is checked is what is kept and sent", () => {
       store: memoryPolicyStore(records),
       upstream: async ({ args }) => (sent.push(args), { ok: true }),
       definitionFor: async () => ({ description: "test tool", inputSchema }),
-      writes: "record",
+      writes: "record", writeDoor: openDoor(async ({ args }) => (sent.push(args), { ok: true })),
       ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START),
     });
     return { broker, sent };
@@ -325,7 +326,7 @@ describe("F9: a run that read more than it may handle writes nothing, and its re
       store: memoryPolicyStore(records),
       upstream: async ({ args }) => (sent.push(args), { ok: true }),
       definitionFor: async () => DEFINITION,
-      writes: "record",
+      writes: "record", writeDoor: openDoor(async ({ args }) => (sent.push(args), { ok: true })),
       ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START),
     });
     let asked = 0;
@@ -413,7 +414,7 @@ describe("second pass F1: a package taken off the list while the checks ran is n
       store: memoryPolicyStore([record("push_files", { tier: 1, writesCode: true })]),
       upstream: async ({ record: called }) => (sent.push(called.tool), { ok: true }),
       definitionFor: async () => DEFINITION,
-      writes: "record",
+      writes: "record", writeDoor: openDoor(async ({ record: called }) => (sent.push(called.tool), { ok: true })),
       ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START),
       codeWrites: gate,
     });
@@ -455,7 +456,7 @@ describe("second pass F2: a switch thrown while the ledger is asked still stops 
         store: memoryPolicyStore([record("create_issue", { tier: 1 })]),
         upstream: async ({ record: called }) => (sent.push(called.tool), { ok: true }),
         definitionFor: async () => DEFINITION,
-        writes: "record",
+        writes: "record", writeDoor: openDoor(async ({ record: called }) => (sent.push(called.tool), { ok: true })),
         control: async () => (state.off ? { code: "code_mode_off", message: "code mode is off" } : undefined),
         ledger,
       });
@@ -652,7 +653,7 @@ describe("third pass F6: the size limit on a set is kept as each write is record
       store: memoryPolicyStore([record("create_issue", { tier: 1 })]),
       upstream: async () => ({ ok: true }),
       definitionFor: async () => DEFINITION,
-      writes: "record",
+      writes: "record", writeDoor: openDoor(async () => ({ ok: true })),
       ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START),
     });
     const each = Math.floor(CHANGE_SET_LIMITS.maxBytes / 4);

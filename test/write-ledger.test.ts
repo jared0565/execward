@@ -8,6 +8,7 @@ import { quotaWriteLedger, WRITE_LEDGER_WINDOW_MS, writeKey } from "../src/broke
 import { repeatsNotice, runCodeTool, writesNotice } from "../src/code-tool/run";
 import type { Executor } from "../src/executor";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const DEFINITION = { description: "test tool", inputSchema: { type: "object", additionalProperties: true } };
 const RECORDS = [record("create_issue", { tier: 1 }), record("add_label", { tier: 1 })];
@@ -33,7 +34,7 @@ function world() {
       store: memoryPolicyStore(RECORDS),
       upstream,
       definitionFor: async () => DEFINITION,
-      writes: "record",
+      writes: "record", writeDoor: openDoor(upstream),
       ledger: quotaWriteLedger(store, { project, runId }, () => clock.now),
       ...options,
     });
@@ -156,7 +157,7 @@ describe("a re-run does not repeat a write (FR-15)", () => {
 
   it("commits nothing when no ledger is kept, or when the ledger cannot be read", async () => {
     const { sent, run } = world();
-    const bare = brokerHost({ store: memoryPolicyStore(RECORDS), upstream: async () => ({}), definitionFor: async () => DEFINITION, writes: "record" });
+    const bare = brokerHost({ store: memoryPolicyStore(RECORDS), upstream: async () => ({}), definitionFor: async () => DEFINITION, writes: "record", writeDoor: openDoor(async () => ({})) });
     expect(await script(bare, [["github_create_issue", { title: "a" }]])).toMatchObject({
       status: "dropped",
       error: { code: "policy_denied", message: expect.stringContaining("no record of earlier writes is kept") },

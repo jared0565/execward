@@ -10,6 +10,7 @@ import type { PolicyRecord } from "../src/contracts/policy";
 import type { Executor } from "../src/executor";
 import { DefinitionChangedError } from "../src/registry/definition";
 import { record } from "./fixtures/policy";
+import { openDoor } from "./fixtures/write-door";
 
 const DEFINITION = {
   description: "test tool",
@@ -31,7 +32,7 @@ function broker(options: Partial<BrokerDeps> = {}, records: readonly PolicyRecor
     upstreamCalls.push({ tool: called.tool, args });
     return { ok: called.tool, number: 41 };
   };
-  const host = brokerHost({ store: memoryPolicyStore(records), upstream, definitionFor: async () => DEFINITION, writes: "record", ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => 0), ...options });
+  const host = brokerHost({ store: memoryPolicyStore(records), upstream, definitionFor: async () => DEFINITION, writes: "record", writeDoor: openDoor(options.upstream ?? upstream), ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => 0), ...options });
   return { host, upstreamCalls };
 }
 
