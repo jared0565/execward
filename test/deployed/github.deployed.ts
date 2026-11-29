@@ -115,3 +115,47 @@ describe("the GitHub connector on Cloudflare", { timeout: 60_000 }, () => {
     expect([403, 404]).toContain(status);
   });
 });
+
+interface RepositoryRead {
+  readonly read: boolean;
+  readonly error?: string;
+  readonly defaultBranch?: string;
+  readonly files?: number;
+  readonly chars?: number;
+  readonly fileFound?: boolean;
+  readonly sameInBoth?: boolean;
+  readonly packageName?: unknown;
+  readonly credentialInReply: boolean;
+}
+
+describe("the repository reader on Cloudflare, against GitHub itself (task 3.2.1)", { timeout: 120_000 }, () => {
+  const read = (repository: string, branch: string, file = "package.json"): Promise<RepositoryRead> => github<RepositoryRead>({ repositoryRead: { repository, branch, file } });
+
+  it.skipIf(!configured)("reads a whole real repository for a branch that does not exist yet, from its default branch", async () => {
+    const reply = await read(`${OWNER}/${REPO}`, "execward/reader-check-no-such-branch");
+    expect(reply.error).toBeUndefined();
+    expect(reply).toMatchObject({ read: true, fileFound: true, sameInBoth: true, credentialInReply: false });
+    expect(typeof reply.defaultBranch).toBe("string");
+    // More than a handful: every file was listed and fetched, not only the first page of something.
+    expect(reply.files).toBeGreaterThan(20);
+    expect(reply.chars).toBeGreaterThan(1000);
+    if (process.env.EXECWARD_TEST_REPO === undefined) expect(reply.packageName).toBe("execward");
+  });
+
+  it.skipIf(!configured)("says a file is not there, and still reads the rest", async () => {
+    const reply = await read(`${OWNER}/${REPO}`, "execward/reader-check-no-such-branch", "no-such-folder/no-such-file.json");
+    expect(reply).toMatchObject({ read: true, fileFound: false, sameInBoth: false, credentialInReply: false });
+  });
+
+  it.skipIf(!configured)("fails for a repository it cannot see, with GitHub's refusal and no credential in it", async () => {
+    const reply = await read("no-such-owner-execward/nothing", "execward/x");
+    expect(reply).toMatchObject({ read: false, credentialInReply: false });
+    expect(reply.error).toContain("GitHub answered 404");
+  });
+
+  it.skipIf(!configured)("sends nothing for a repository name that is not owner/name", async () => {
+    const reply = await read("../../user", "execward/x");
+    expect(reply).toMatchObject({ read: false, credentialInReply: false });
+    expect(reply.error).not.toContain("GitHub answered");
+  });
+});
