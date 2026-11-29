@@ -289,7 +289,7 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
         // A script asks for the action. It is recorded, checked and held, as a run would leave it.
         async request(call) {
           const [server = "", ...rest] = call.path.split("_");
-          records.set(call.path, { server, tool: rest.join("_"), definitionHash: "a".repeat(64), callerRule: "both", dataClass: "internal", tier: 2, sensitive: false, outbound: false, destinationAllowlist: [], quotas: {} });
+          records.set(call.path, { server, tool: rest.join("_"), definitionHash: "a".repeat(64), callerRule: "both", dataClass: "internal", tier: 2, sensitive: false, outbound: false, writesCode: false, destinationAllowlist: [], quotas: {} });
           const runId = `adversarial-approval-${++requests}`;
           const host = brokerHost({ store: policy, upstream, definitionFor, writes: "record", control: callGate(control, PROJECT), ledger: ledger(runId) });
           await host.callTool(call.path, call.args);

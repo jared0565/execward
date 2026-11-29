@@ -178,6 +178,8 @@ function fixture(): Promise<{ backend: ToolBackend; pins: Pin[]; records: Policy
         tier: draft.tier,
         sensitive: draft.sensitive,
         outbound: draft.outbound,
+        // A tool that writes must say whether it writes code (contract 1.9.0). None of these does.
+        ...(draft.tier > 0 ? { writesCode: false } : {}),
         destinationAllowlist: [...draft.destinationAllowlist],
         quotas: { ...draft.quotas },
       });

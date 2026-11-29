@@ -314,6 +314,19 @@ export function codeChanges(writes: readonly PlannedWrite[], rules: readonly Cod
   return { changes: [...changes.values()], unplaced };
 }
 
+/**
+ * What the tool's policy record said about writing code when the call was checked:
+ * true, false, or `undefined` when it did not say or cannot be read.
+ */
+function writesCodeMark(write: PlannedWrite): boolean | undefined {
+  try {
+    const mark = (JSON.parse(write.policy) as { writesCode?: unknown } | null)?.writesCode;
+    return typeof mark === "boolean" ? mark : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface CodeWriteVerdict {
   /** Why the set is dropped. */
   readonly problem?: ExecWardError;
@@ -332,6 +345,16 @@ export async function checkCodeWrites(writes: readonly PlannedWrite[], gate: Cod
   const installs = new Set(gate?.installPaths ?? PACKAGE_INSTALL_PATHS);
   const install = writes.find((write) => installs.has(write.path));
   if (install) return stop("policy_denied", `write ${install.index}, to "${install.path}", installs packages, and a script never installs a package`);
+
+  // Every write must come from a tool whose policy record says whether it writes code
+  // (contract 1.9.0). A record that does not say is refused, so a tool nobody thought
+  // about cannot slip past this gate by being left off the list of rules.
+  const ruled = new Set(rules.map((rule) => rule.path));
+  for (const write of writes) {
+    const mark = writesCodeMark(write);
+    if (mark === undefined) return stop("policy_denied", `write ${write.index}, to "${write.path}": the tool's policy record does not say whether it writes code, so it cannot be sent`);
+    if (mark && !ruled.has(write.path)) return stop("policy_denied", `write ${write.index}, to "${write.path}": the tool writes code, and there is no rule here for checking what it writes`);
+  }
 
   const { changes, unplaced } = codeChanges(writes, rules);
   if (changes.length === 0 && unplaced.length === 0) return { newDependencies: [] };

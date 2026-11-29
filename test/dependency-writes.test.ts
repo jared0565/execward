@@ -16,7 +16,7 @@ import { record } from "./fixtures/policy";
 
 const DEFINITION = { description: "test tool", inputSchema: { type: "object", additionalProperties: true } };
 // Every tool here is tier 1: nothing but the dependency rule can hold a set.
-const RECORDS = [record("push_files", { tier: 1 }), record("create_issue", { tier: 1 }), record("run_command", { tier: 1 })];
+const RECORDS = [record("push_files", { tier: 1, writesCode: true }), record("create_issue", { tier: 1 }), record("run_command", { tier: 1 })];
 
 const field = (args: unknown, key: string): unknown => (typeof args === "object" && args !== null ? (args as Record<string, unknown>)[key] : undefined);
 const text = (args: unknown, key: string): string | undefined => (typeof field(args, key) === "string" ? (field(args, key) as string) : undefined);

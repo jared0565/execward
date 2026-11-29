@@ -13,6 +13,9 @@ export function record(tool: string, overrides: Partial<PolicyRecord> = {}): Pol
     outbound: false,
     destinationAllowlist: [],
     quotas: {},
+    // A tool that writes must say whether it writes code (contract 1.9.0). The made-up
+    // ones here do not, unless a test says otherwise.
+    ...((overrides.tier ?? 0) > 0 ? { writesCode: false } : {}),
     ...overrides,
   };
 }
