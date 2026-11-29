@@ -11,11 +11,13 @@ import { repositoryName, type WriteCheckResult } from "../connectors/github-writ
 import type { NetSavingReport } from "../meter/net-saving";
 import type { StatsReport } from "../meter/stats";
 import { renderArguments } from "../broker/change-set";
+import { DependencyListError, typedDependencyList } from "../broker/dependency-list";
 import type { ClientChoice } from "../broker/exposure";
 import { DATA_CLASSES, type DataClass } from "../contracts/policy";
 import type { ClientChoices } from "./client-choice";
 import { ConsoleAccessError, ConsoleChangeError, type OwnerConsole, type Principal } from "./console";
 import type { ControlState } from "./control";
+import type { DependencyLists } from "./dependency-list";
 import type { EscalationItem, EscalationQueue } from "./escalations";
 import { TEST_EMAIL } from "./mailer";
 import type { Mailer } from "./notify";
@@ -26,6 +28,8 @@ export const CONSOLE_PATH = "/console";
 export const CONSOLE_HEADER = "x-execward-console";
 const MAX_BODY_CHARS = 4000;
 const MAX_FIELD_CHARS = 200;
+/** A typed list of package names. The whole request may be 4,000 characters. */
+const MAX_NAMES_CHARS = 3000;
 
 /**
  * What the page is given about a queue item: enough to decide, and no more. The run's
@@ -102,6 +106,8 @@ export interface ConsoleHttpDeps {
   readonly stats?: () => Promise<StatsReport>;
   /** What each project's client has asked for (task G.13). Without it the console has no projects address. */
   readonly clientChoices?: ClientChoices;
+  /** The dependencies each project may add (task 3.2.2). The projects address, which lists them, comes with `clientChoices`. */
+  readonly dependencyLists?: DependencyLists;
   readonly principal: Principal;
   /** A fresh random value per response, for the page's one script and one style block. */
   readonly nonce: () => string;
@@ -255,6 +261,21 @@ export async function consoleResponse(request: Request, deps: ConsoleHttpDeps): 
         // AI use on with no limit is no choice at all: the record goes back to having none.
         const choice: ClientChoice | undefined = aiUse === "on" && limit === "" ? undefined : { aiUse, ...(limit === "" ? {} : { limit: limit as DataClass }) };
         await deps.clientChoices.set(deps.principal, field(sent, "project"), choice, field(sent, "reason"));
+        return json({ state: await deps.console.state(deps.principal), projects: await deps.clientChoices.list(deps.principal) });
+      }
+      if (sent.action === "set_dependency_list") {
+        if (deps.dependencyLists === undefined || deps.clientChoices === undefined) return json({ error: "not_changed", message: "dependency lists are not set up" }, 409);
+        // Longer than other fields: a list of names. Still well inside the request's own limit.
+        const typed = sent.names;
+        if (typeof typed !== "string") throw new BadRequest('"names" must be text');
+        if (typed.length > MAX_NAMES_CHARS) throw new BadRequest('"names" is too long');
+        let names: readonly string[];
+        try {
+          names = typedDependencyList(typed);
+        } catch (error) {
+          throw new BadRequest(error instanceof DependencyListError ? error.message : '"names" is not a list of package names');
+        }
+        await deps.dependencyLists.set(deps.principal, field(sent, "project"), names, field(sent, "reason"));
         return json({ state: await deps.console.state(deps.principal), projects: await deps.clientChoices.list(deps.principal) });
       }
       if (sent.action === "test_email") {

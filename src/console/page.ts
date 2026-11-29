@@ -67,6 +67,8 @@ th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; b
 th { font-size: .875rem; font-weight: 600; color: var(--muted); }
 th:last-child, td:last-child { padding-right: 0; }
 th:first-child, td:first-child { width: 100%; min-width: 9rem; }
+#dependencies th:first-child, #dependencies td:first-child { width: auto; }
+#dependencies td:last-child { overflow-wrap: anywhere; }
 th.num { white-space: normal; }
 td .note { font-weight: 400; margin-top: .25rem; }
 .num { text-align: right; white-space: nowrap; }
@@ -196,10 +198,14 @@ const showProjects = (projects) => {
   table("projects", ["Project", "Project's own class", "AI use", "Client's limit"], projects.map((record) => ({
     cells: [record.project, CLASSES[record.dataClass] || record.dataClass, record.clientChoice && record.clientChoice.aiUse === "off" ? "OFF" : "On", record.clientChoice && record.clientChoice.limit ? (CLASSES[record.clientChoice.limit] || record.clientChoice.limit) : "None"],
     flag: Boolean(record.clientChoice && record.clientChoice.aiUse === "off") })), "No project has a record.");
+  // The same projects again, with the packages each may add. Names are shown as text, without the "npm:" in front.
+  table("dependencies", ["Project", "Packages a code change may add"], projects.map((record) => ({
+    cells: [record.project, record.dependencyAllowlist && record.dependencyAllowlist.length ? record.dependencyAllowlist.map((name) => String(name).replace(/^npm:/, "")).join(", ") : "None"] })), "No project has a record.");
 };
 const loadProjects = async () => {
-  try { const response = await fetch("/console/projects"); const body = await response.json().catch(() => ({})); if (response.ok && body.projects) showProjects(body.projects); else table("projects", [""], [], "The projects could not be read."); }
-  catch { table("projects", [""], [], "The projects could not be read."); }
+  const failed = () => { for (const id of ["projects", "dependencies"]) table(id, [""], [], "The projects could not be read."); };
+  try { const response = await fetch("/console/projects"); const body = await response.json().catch(() => ({})); if (response.ok && body.projects) showProjects(body.projects); else failed(); }
+  catch { failed(); }
 };
 const load = async () => { try { await reply(await fetch("/console/state")); } catch { say("The console could not be reached.", true); } loadQueue(); loadProjects(); loadSaving(); loadStats(); };
 const act = async (body, done) => {
@@ -244,6 +250,7 @@ $("onboard").onclick = () => act({ action: "complete_onboarding", profile: $("pr
 $("pause").onclick = () => act({ action: "pause_project", project: val("project"), reason: val("projectReason") }, "Project paused.");
 $("resume").onclick = () => act({ action: "resume_project", project: val("project"), reason: val("projectReason") }, "Project resumed.");
 $("choice").onclick = async () => { await act({ action: "set_client_choice", project: val("choiceProject"), aiUse: $("choiceUse").value, limit: $("choiceLimit").value, reason: val("choiceReason") }, "The client's choice is recorded."); loadProjects(); };
+$("depSave").onclick = async () => { await act({ action: "set_dependency_list", project: val("depProject"), names: val("depNames"), reason: val("depReason") }, "The list is recorded."); loadProjects(); };
 $("block").onclick =() => act({ action: "block_tool", tool: val("tool"), reason: val("toolReason") }, "Tool blocked.");
 $("testEmail").onclick = () => act({ action: "test_email" }, "Test email sent. Check your inbox, and your spam folder.");
 $("unblock").onclick = () => act({ action: "unblock_tool", tool: val("tool"), reason: val("toolReason") }, "Tool unblocked.");
@@ -329,6 +336,19 @@ export function consolePage(nonce: string): string {
 </div>
 <div class="actions"><button id="choice">Record the client's choice</button></div>
 <p class="note">A client's limit can only lower what a run may handle, never raise it above the project's own class. A script that is already running finishes.</p>
+</section>
+
+<section>
+<h2>Packages a project may add</h2>
+<p>A code change may add a package only if its name is on the project's list here. Even then the change waits for your approval. A project with no list may add none.</p>
+<div class="scroll"><table id="dependencies"><tbody><tr><td class="muted">Loading...</td></tr></tbody></table></div>
+<div class="fields">
+<label>Project <input id="depProject" maxlength="200"></label>
+<label>Every package name, spaces between <input id="depNames" maxlength="3000"></label>
+<label>Reason: why these may be added <input id="depReason" maxlength="200"></label>
+</div>
+<div class="actions"><button id="depSave">Replace the project's list</button></div>
+<p class="note">This replaces the list: type every name the project should keep. Leave the names empty to allow none. The list is of names, not versions; you see the version when a change asks to add one. No code-writing tool is switched on yet, so the list has nothing to act on today.</p>
 </section>
 
 <section>

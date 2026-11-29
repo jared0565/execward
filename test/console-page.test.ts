@@ -11,7 +11,7 @@ const at = (text: string): number => {
 
 describe("the console page's layout (the design pass of 2026-11-25)", () => {
   it("puts what is waiting first, then stopping, before any figures", () => {
-    const order = ["Waiting for you", "Kill switch", "Code Mode", "Paused projects", "Client choices", "Blocked tools", "Net saving after verification", "Stats", "Onboarding", "Email", "GitHub"].map((heading) => at(`<h2>${heading}</h2>`));
+    const order = ["Waiting for you", "Kill switch", "Code Mode", "Paused projects", "Client choices", "Packages a project may add", "Blocked tools", "Net saving after verification", "Stats", "Onboarding", "Email", "GitHub"].map((heading) => at(`<h2>${heading}</h2>`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
@@ -33,7 +33,7 @@ describe("the console page's layout (the design pass of 2026-11-25)", () => {
 
   it("labels every field", () => {
     const fields = [...body.matchAll(/<(?:input|select) id="([^"]+)"/g)].map((match) => match[1]);
-    expect(fields.sort()).toEqual(["choiceLimit", "choiceProject", "choiceReason", "choiceUse", "killReason", "profile", "project", "projectReason", "tool", "toolReason", "writeRepo"]);
+    expect(fields.sort()).toEqual(["choiceLimit", "choiceProject", "choiceReason", "choiceUse", "depNames", "depProject", "depReason", "killReason", "profile", "project", "projectReason", "tool", "toolReason", "writeRepo"]);
     for (const id of fields) expect(body, id).toMatch(new RegExp(`<label>[^<]*<(?:input|select) id="${id}"`));
   });
 
@@ -73,6 +73,18 @@ describe("the console page's layout (the design pass of 2026-11-25)", () => {
     expect(page).toContain('fetch("/console/projects")');
     // The limits offered stop below client personal data, which no project may hold while the gate is closed.
     expect([...body.matchAll(/<select id="choiceLimit">(.*?)<\/select>/gs)][0]?.[1]?.match(/value="([^"]*)"/g)).toEqual(['value=""', 'value="public"', 'value="internal"', 'value="confidential"']);
+  });
+
+  it("lets the owner replace a project's list of packages, and shows each project's list as text in a table (task 3.2.2)", () => {
+    expect(body).toContain('<table id="dependencies"');
+    expect(body).toContain('<button id="depSave">Replace the project\'s list</button>');
+    // Sent through the same sender as the other switches, so it has the same time limit and cannot be sent twice.
+    expect(page).toContain('act({ action: "set_dependency_list", project: val("depProject"), names: val("depNames"), reason: val("depReason") }');
+    // The page says plainly that the button replaces the list, and that nothing uses it yet.
+    expect(body).toContain("This replaces the list");
+    expect(body).toContain("No code-writing tool is switched on yet");
+    // A name reaches the page as text in a table cell, never as markup.
+    expect(page).not.toMatch(/innerHTML/);
   });
 
   it("shows figures in tables, with numbers to the right, and a remark under the name it belongs to", () => {

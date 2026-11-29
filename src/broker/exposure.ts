@@ -94,6 +94,11 @@ export interface ProjectRecord {
   readonly dataClass: DataClass;
   /** Absent until a choice is recorded for the project's client. */
   readonly clientChoice?: ClientChoice;
+  /**
+   * The dependencies this project's code changes may add, as `npm:name` (task 3.2.2,
+   * ./dependency-list.ts). Absent when the list is empty: nothing may be added.
+   */
+  readonly dependencyAllowlist?: readonly string[];
 }
 
 /** Refuses a client choice that is not in a form the service can act on. Call it wherever one is written or read. */

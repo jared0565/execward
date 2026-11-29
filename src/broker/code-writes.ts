@@ -24,6 +24,7 @@
 import type { ExecWardError } from "../contracts/errors";
 import { canonicalJson } from "../registry/definition";
 import type { PlannedWrite } from "./change-set";
+import { MAX_NPM_NAME_CHARS, NPM_NAME } from "./dependency-list";
 
 /** Every branch ExecWard writes starts with this, so its branches can be told from a person's at a glance. */
 export const CODE_BRANCH_PREFIX = "execward/";
@@ -217,7 +218,6 @@ const NOT_WRITTEN_FOLDERS = [".github", ".circleci", ".buildkite", ".gitlab", ".
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 /** Fields that send a dependency somewhere other than where its name says. */
 const REDIRECTING_FIELDS = ["overrides", "resolutions", "pnpm", "bundleDependencies", "bundledDependencies", "workspaces", "packageManager", "publishConfig"] as const;
-const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 /** A version number with an optional `^` or `~`. Not a tag, a range of several parts, an address, a path or another package's name. */
 const PLAIN_VERSION = /^[\^~]?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
 
@@ -280,7 +280,7 @@ async function dependencyChanges(change: CodeChange, gate: CodeWriteGate): Promi
       if (now === undefined || was === undefined) return `"${field}" in "${path}" cannot be read`;
       for (const [name, version] of now) {
         if (was.get(name) === version) continue;
-        if (!NPM_NAME.test(name) || name.length > 214) return `a dependency in "${path}" has a name that is not a plain package name`;
+        if (!NPM_NAME.test(name) || name.length > MAX_NPM_NAME_CHARS) return `a dependency in "${path}" has a name that is not a plain package name`;
         if (!PLAIN_VERSION.test(version)) return `the dependency "${name}" must name a plain version number, not a tag, a range, an address or another package`;
         if (!was.has(name)) {
           if (allowed === undefined) {

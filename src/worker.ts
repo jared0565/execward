@@ -13,6 +13,7 @@
 import { auditLog, d1AuditStore, type AuditDatabase } from "./audit/log";
 import { principalFromAccess, type AccessContext } from "./console/access";
 import { clientChoices } from "./console/client-choice";
+import { dependencyLists } from "./console/dependency-list";
 import { ownerConsole } from "./console/console";
 import { escalationQueue } from "./console/escalations";
 import { CONSOLE_PATH, consoleResponse } from "./console/http";
@@ -25,7 +26,7 @@ import { statsReport } from "./meter/stats";
 import { githubWriteCheck } from "./connectors/github-write-check";
 import { githubTokenFor, MCP_HOST, mcpResponse } from "./mcp/production";
 import { outboundFetch } from "./net/outbound";
-import { d1ControlStore, d1EscalationStore, d1ProjectStore, d1QuotaStore, d1StatsStore, listProjectRecords, setClientChoice, type StateDatabase } from "./storage/d1-stores";
+import { d1ControlStore, d1EscalationStore, d1ProjectStore, d1QuotaStore, d1StatsStore, listProjectRecords, setClientChoice, setDependencyAllowlist, type StateDatabase } from "./storage/d1-stores";
 import type { Env } from "./worker/bindings";
 import { runScheduled, type ScheduledEnv } from "./worker/scheduled";
 
@@ -66,7 +67,9 @@ export async function handle(request: Request, env: Env, access: AccessContext |
   };
   // What each project's client has asked for. The owner records it; the service enforces it.
   const choices = clientChoices({ store: { get: (project) => d1ProjectStore(db).get(project), list: () => listProjectRecords(db), setChoice: (project, choice) => setClientChoice(db, project, choice) }, audit, now });
-  return (await consoleResponse(request, { console: console_, queue, ...(mailer === undefined ? {} : { mailer }), githubWriteCheck: writeCheck, clientChoices: choices, netSaving: () => quotaNetSavingStore(d1QuotaStore(db)).report(now()), stats: () => statsReport(d1StatsStore(db), now()), principal, nonce })) ?? handleRequest(request);
+  // The packages each project's code changes may add. Nothing reads the list yet: no tool writes code.
+  const lists = dependencyLists({ store: { get: (project) => d1ProjectStore(db).get(project), setDependencyAllowlist: (project, names) => setDependencyAllowlist(db, project, names) }, audit, now });
+  return (await consoleResponse(request, { console: console_, queue, ...(mailer === undefined ? {} : { mailer }), githubWriteCheck: writeCheck, clientChoices: choices, dependencyLists: lists, netSaving: () => quotaNetSavingStore(d1QuotaStore(db)).report(now()), stats: () => statsReport(d1StatsStore(db), now()), principal, nonce })) ?? handleRequest(request);
 }
 
 export default {

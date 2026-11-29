@@ -69,7 +69,7 @@ export function clientChoices(deps: ClientChoiceDeps): ClientChoices {
       if (before === undefined) throw new ConsoleChangeError("that project has no record here, so nothing was changed. Use the project's exact name");
       // Nothing to change: no write, no log entry.
       if (same(before.clientChoice, choice)) return before;
-      const after: ProjectRecord = { project, dataClass: before.dataClass, ...(choice === undefined ? {} : { clientChoice: choice }) };
+      const after: ProjectRecord = { project, dataClass: before.dataClass, ...(choice === undefined ? {} : { clientChoice: choice }), ...(before.dependencyAllowlist === undefined ? {} : { dependencyAllowlist: before.dependencyAllowlist }) };
       const record = (): Promise<unknown> =>
         deps.audit.record({
           kind: "console_change",

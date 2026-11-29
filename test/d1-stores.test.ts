@@ -236,6 +236,47 @@ describe("database-backed stores, on a local D1 database", { timeout: 30_000 }, 
       ]);
     });
 
+    it("stores the packages a project may add, only for a project with a record, beside its other settings (task 3.2.2)", async () => {
+      const reply = await stores([
+        ["projects", "put", { project: "acme", dataClass: "confidential" }],
+        ["projects", "setChoice", "acme", { aiUse: "on", limit: "internal" }],
+        ["projects", "setDependencies", "acme", ["zod", "npm:@acme/ui", "zod"]],
+        ["projects", "get", "acme"],
+        // Setting the class or the client's choice again leaves the list alone.
+        ["projects", "put", { project: "acme", dataClass: "internal" }],
+        ["projects", "setChoice", "acme"],
+        ["projects", "get", "acme"],
+        ["projects", "setDependencies", "never-set-up", ["zod"]],
+        ["projects", "get", "never-set-up"],
+        ["projects", "setDependencies", "acme", ["zod@latest"]],
+        ["projects", "list"],
+        ["projects", "setDependencies", "acme", []],
+        ["projects", "get", "acme"],
+      ]);
+      const listed = ["npm:@acme/ui", "npm:zod"];
+      expect(values(reply)).toEqual([
+        null,
+        true,
+        true,
+        { project: "acme", dataClass: "confidential", clientChoice: { aiUse: "on", limit: "internal" }, dependencyAllowlist: listed },
+        null,
+        true,
+        { project: "acme", dataClass: "internal", dependencyAllowlist: listed },
+        // No record: nothing is written, and no record appears.
+        false,
+        null,
+        "error: the list holds something that is not a plain package name. Write names like zod or @scope/name",
+        [{ project: "acme", dataClass: "internal", dependencyAllowlist: listed }],
+        true,
+        { project: "acme", dataClass: "internal" },
+      ]);
+    });
+
+    it("reads a stored list it does not understand as no list, and still reads the project", async () => {
+      const reply = await stores([["projects", "get", "odd-list"]], { rawSql: ["INSERT INTO projects (project, data_class, dependency_allowlist) VALUES ('odd-list', 'internal', '[\"left-pad@latest\"]')"] });
+      expect(values(reply)).toEqual([{ project: "odd-list", dataClass: "internal" }]);
+    });
+
     it("keeps the client's choice when the project's data class is set again, and clears it only when asked", async () => {
       const reply = await stores([
         ["projects", "put", { project: "acme", dataClass: "confidential" }],
