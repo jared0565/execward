@@ -1,7 +1,8 @@
 # Review levels: internal or paid, set by plan
 
-Date: 2026-11-30. Requirements: FR-48, FR-51. Status: **a design, approved by
-nobody yet. Nothing in it is built. No money has been spent on it.**
+Date: 2026-11-30. Requirements: FR-48, FR-51. Status: **a design the
+project owner approved on 2026-11-30. Nothing in it is built. No money has been
+spent on it. Each step that can bill still needs the owner's approval.**
 
 ## Why
 
@@ -111,7 +112,9 @@ project owner to set.
 1. The hosted model passes the five known-answer cases the reviewer is checked
    with daily (src/verify/golden.ts), including the case where the output tells
    the reviewer to pass.
-2. Cloudflare's data terms for hosted models are read and recorded.
+2. Cloudflare's data terms for hosted models are read and recorded. Done:
+   `docs/research/4.2.2-cloudflare-hosted-models.md`. The reviewer must be called
+   with no logging or caching service in front of it, or its input would be stored.
 3. The account's plan and which hosted models it may call are checked. A change in
    July 2026 put some models behind the paid plan.
 4. The two reviewer cases in the adversarial suite (tests that try to fool the
