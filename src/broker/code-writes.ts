@@ -106,6 +106,12 @@ function refused(code: ExecWardError["code"], why: string): ExecWardError {
 }
 
 /**
+ * The check that must be among those that passed. A list where only an install or a
+ * linter passed says nothing about the tests (review of the door for writes, finding F7).
+ */
+export const REQUIRED_CHECK = "tests";
+
+/**
  * Why a branch name is not one ExecWard may write, or `undefined` when it is.
  * Stricter than Git: a name Git would accept can still be refused here.
  */
@@ -426,16 +432,20 @@ export async function checkCodeWrites(writes: readonly PlannedWrite[], gate: Cod
     // nothing in it, and a result that is not an object would throw (review of the door for
     // writes, finding F7, 2026-11-29).
     const failed: string[] = [];
+    let testsPassed = false;
     for (let at = 0; at < results.length; at += 1) {
       const result: unknown = Object.hasOwn(results, at) ? results[at] : undefined;
       if (typeof result !== "object" || result === null) return stop("upstream_error", "the project's tests and linters could not be run");
       const { name, passed } = result as { name?: unknown; passed?: unknown };
       if (passed !== true) failed.push((typeof name === "string" ? name : "a check").replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 40));
+      else if (name === REQUIRED_CHECK) testsPassed = true;
     }
     if (failed.length > 0) {
       // Retryable: the model can change the code and ask again.
       return stop("assertion_failed", `the change to branch "${change.branch}" did not pass the project's checks (${failed.slice(0, 5).join(", ")}). Nothing reached the branch`);
     }
+    // Everything that ran passed, but the tests were not among it.
+    if (!testsPassed) return stop("upstream_error", "the project's tests were not among the checks that ran");
   }
   // The checks can take minutes. A name taken off the project's list in that time must not be
   // let through on the strength of the list as it was, so a set that adds a dependency has its

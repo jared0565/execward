@@ -30,7 +30,7 @@ import { checkAgainstSchema } from "./json-schema";
 import { effectivePolicy, pathOf, type PolicyStore } from "./policy-store";
 import type { DoorAnswer, EffectOf, WriteDoor } from "./write-door";
 import type { WriteLedger } from "./write-ledger";
-import { countCall, MAX_COUNT_BLOCK, memoryQuotaStore, returnCalls, type QuotaContext } from "./quotas";
+import { countCall, DAY, MAX_COUNT_BLOCK, memoryQuotaStore, returnCalls, type QuotaContext } from "./quotas";
 
 /** The pinned definition of one wrapped tool. Pinning and its hash are task 1.5.4. */
 export interface ToolDefinition {
@@ -92,6 +92,12 @@ export interface BrokerDenial {
 export interface BrokerHost extends SandboxHost {
   /** Set once the broker has refused a call. The run must end with this error. */
   securityError(): ExecWardError | undefined;
+  /**
+   * The tool whose call ended the run, as a path the policy table has a record for; never
+   * text a script made up. For the owner's queue, which blocks a tool by this name, so it is
+   * not read out of an error's words (review of the door for writes, finding F8).
+   */
+  refusedTool(): string | undefined;
   /** Every refusal in this run, in order, for the audit log. */
   readonly denials: readonly BrokerDenial[];
   /** Every result handed to the script in this run, in order, with its tags (FR-35). */
@@ -265,12 +271,15 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
     // The first refusal is the one reported; the message names the tool, never the arguments.
     // A path with no policy record is whatever the script typed, so it is not
     // repeated: after a read, it could carry that data out in the error (FR-36).
+    if (ended === undefined && knownPaths.has(path)) refusedPath = path;
     ended ??= { code, message: `${knownPaths.has(path) ? `the call to "${path}"` : "a call"} was refused: ${reason}` };
     throw new Error(`${code}: ${reason}`);
   }
 
   /** Paths the policy table has a record for: real tools, not text a script made up. */
   const knownPaths = new Set<string>();
+  /** The tool the run was ended at, when it is a real one. */
+  let refusedPath: string | undefined;
 
   function deny(path: string, reason: string): never {
     return end("policy_denied", path, reason);
@@ -305,14 +314,24 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
     // MAX_COUNT_BLOCK. A block the limit has no room for is not kept; the call is then
     // counted on its own, so the limit is met exactly, never early and never late. What
     // was counted and not used is given back when the run closes.
-    const ahead = counted.get(path) ?? { left: 0, block: 1, limit: record.quotas.callsPerDay };
+    const ahead = counted.get(path) ?? { left: 0, block: 1, limit: record.quotas.callsPerDay, day: today() };
     counted.set(path, ahead);
+    // Calls counted ahead belong to the day they were counted in. Past midnight they are
+    // neither spent nor handed back: spent, the new day's limit would not be charged for
+    // them; handed back, the new day would be credited calls it never counted (review of the
+    // door for writes, finding F6, and finding 2-F6 of the review of the code for writes).
+    if (ahead.day !== today()) {
+      ahead.left = 0;
+      ahead.block = 1;
+      ahead.day = today();
+    }
     if (ahead.left === 0) {
       // Several calls to one tool can be here at once (a script may start many together).
       // Each is credited exactly what it counted, held in a variable of its own: reading the
       // shared block size again after the wait would credit calls that were never counted.
       let block = ahead.block;
       ahead.block = Math.min(block * 2, MAX_COUNT_BLOCK);
+      const countedOn = today();
       let over = await countCall(quotas, path, ahead.limit, block);
       if (over !== undefined && block > 1) {
         block = 1;
@@ -320,13 +339,23 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         over = await countCall(quotas, path, ahead.limit, 1);
       }
       if (over !== undefined) end("quota_exceeded", path, over);
+      // Counted on one day and answered on the next: this call was paid for, and the rest of
+      // its block is let go with the day it was counted in.
+      if (countedOn !== today()) return;
+      // Another call's block may have been let go while this one waited.
+      if (ahead.day !== countedOn) {
+        ahead.left = 0;
+        ahead.day = countedOn;
+      }
       ahead.left += block;
     }
     ahead.left--;
   }
 
-  /** Calls counted against the daily limits and not yet made, for each tool. */
-  const counted = new Map<string, { left: number; block: number; limit: number | undefined }>();
+  /** Which day it is, by the clock the daily counts are kept with. */
+  const today = (): number => Math.floor(quotas.now() / DAY);
+  /** Calls counted against the daily limits and not yet made, for each tool, and the day they were counted in. */
+  const counted = new Map<string, { left: number; block: number; limit: number | undefined; day: number }>();
 
   /** The circuit breaker (FR-27): a run that keeps failing upstream is ended, not left to retry for ever. */
   function upstreamFailed(path: string): void {
@@ -375,9 +404,11 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
     reads,
     flags,
     securityError: () => ended,
+    refusedTool: () => refusedPath,
     async close() {
       closed = true;
-      const unused = [...counted].filter(([, ahead]) => ahead.left > 0);
+      // Only calls counted today are handed back: yesterday's count is no longer anyone's limit.
+      const unused = [...counted].filter(([, ahead]) => ahead.left > 0 && ahead.day === today());
       counted.clear();
       for (const [path, ahead] of unused) await returnCalls(quotas, path, ahead.limit, ahead.left);
     },

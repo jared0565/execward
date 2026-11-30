@@ -55,7 +55,7 @@ export function memoryQuotaStore(): QuotaStore {
 }
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+export const DAY = 24 * 60 * MINUTE;
 /** A fixed 30-day window stands in for a calendar month. */
 const MONTH = 30 * DAY;
 

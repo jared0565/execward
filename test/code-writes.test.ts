@@ -216,8 +216,11 @@ describe("a change reaches a branch only after the project's checks pass (FR-37)
     expect(await withResults(new Array(51).fill({ name: "tests", passed: true }))).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
     // A result with no name still fails, and is named plainly.
     expect(await withResults([{ passed: false }])).toMatchObject({ status: "dropped", error: { code: "assertion_failed", message: expect.stringContaining("a check") } });
+    // Checks that all passed, with the tests not among them, are not a pass.
+    expect(await withResults([{ name: "install", passed: true }])).toMatchObject({ status: "dropped", error: { code: "upstream_error", message: expect.stringContaining("tests were not among") } });
+    expect(await withResults([{ name: "install", passed: true }, { name: "lint", passed: true }])).toMatchObject({ status: "dropped", error: { code: "upstream_error" } });
     expect(sent).toEqual([]);
-    expect(await withResults([{ name: "tests", passed: true }])).toMatchObject({ status: "committed" });
+    expect(await withResults([{ name: "lint", passed: true }, { name: "tests", passed: true }])).toMatchObject({ status: "committed" });
   });
 
   it("asks nothing of a set with no code write in it", async () => {

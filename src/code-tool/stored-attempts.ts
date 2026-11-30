@@ -140,7 +140,7 @@ export async function storedAttemptGate(deps: StoredAttemptDeps, key: string): P
   let failures = state?.failures ?? 0;
   let closed = state?.closed;
 
-  async function close(reason: Escalation["reason"], error: ExecWardError, runId: string, refusal: ExecWardError): Promise<void> {
+  async function close(reason: Escalation["reason"], error: ExecWardError, runId: string, refusal: ExecWardError, tool?: string): Promise<void> {
     closed = refusal;
     // Written before anyone is told: the next run must find it closed, and telling the owner takes time.
     // Seen on production on 2026-11-24, when it was written after: a run started in the gap and ran.
@@ -148,7 +148,7 @@ export async function storedAttemptGate(deps: StoredAttemptDeps, key: string): P
     // Another run failing at the same moment closed it first and is telling the owner.
     if (!first) return;
     try {
-      const escalationId = await deps.escalate?.({ reason, error, runId });
+      const escalationId = await deps.escalate?.({ reason, error, runId, ...(tool === undefined ? {} : { tool }) });
       if (escalationId !== undefined) await deps.store.setEscalation(key, escalationId);
     } catch {
       // Closed whether or not anyone could be told.
@@ -159,7 +159,7 @@ export async function storedAttemptGate(deps: StoredAttemptDeps, key: string): P
     blocked: () => closed,
     retries: () => failures,
     remaining: () => (closed ? 0 : Math.max(0, maxRetries - failures)),
-    async settle(output) {
+    async settle(output, detail) {
       const now = deps.now();
       if (closed) {
         // An attempt while closed: the wait to reopen starts again.
@@ -175,7 +175,7 @@ export async function storedAttemptGate(deps: StoredAttemptDeps, key: string): P
       const error = output.error;
       if (notCounted(error)) return;
       if (ERROR_CODES[error.code].security) {
-        return close("security", error, output.report.runId, { code: error.code, message: "this project was closed to this client by a security failure; it has been escalated to the owner" });
+        return close("security", error, output.report.runId, { code: error.code, message: "this project was closed to this client by a security failure; it has been escalated to the owner" }, detail?.tool);
       }
       failures = await deps.store.fail(key, now, now - idleMs);
       if (failures > maxRetries) {

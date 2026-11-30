@@ -31,6 +31,8 @@ import type { ReviewInput, ReviewVerdict } from "../verify/reviewer";
  */
 export type RunHost = SandboxHost & {
   securityError?(): ExecWardError | undefined;
+  /** The tool whose call ended the run, when the host knows it as a real tool. */
+  refusedTool?(): string | undefined;
   /**
    * What the run has read: the highest data class and the number of records.
    * A host that cannot say is treated as having read the highest class.
@@ -329,9 +331,11 @@ function withCondition(message: string, script: string, line: number | undefined
 }
 
 export async function runCodeTool(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolOutput> {
-  const output = await runOnce(rawInput, deps);
+  /** What `runOnce` learned that is not in the output: the tool a refusal was at. */
+  const note: { tool?: string } = {};
+  const output = await runOnce(rawInput, deps, note);
   // Every ending is counted, whichever line of `runOnce` returned it.
-  await deps.attempts?.settle(output);
+  await deps.attempts?.settle(output, note.tool === undefined ? undefined : { tool: note.tool });
   if (deps.metrics) {
     const project = typeof rawInput === "object" && rawInput !== null && typeof (rawInput as { project?: unknown }).project === "string" ? (rawInput as { project: string }).project.slice(0, 128) : "unknown";
     try {
@@ -346,7 +350,7 @@ export async function runCodeTool(rawInput: unknown, deps: CodeToolDeps): Promis
 /** The meter's record for a reply, when metering was on, so the metric can carry it. */
 const meterRecords = new WeakMap<CodeToolOutput, MeterRecord>();
 
-async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolOutput> {
+async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: string }): Promise<CodeToolOutput> {
   const started = deps.now();
   const runId = deps.newRunId();
   const limits = deps.limits ?? RUN_LIMITS;
@@ -587,6 +591,8 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps): Promise<CodeToolO
     const logs = outcome.logs.length > 0 && !masked ? { logs: [...outcome.logs] } : {};
     const securityError = host.securityError?.();
     if (securityError) {
+      const refusedAt = host.refusedTool?.();
+      if (typeof refusedAt === "string") note.tool = refusedAt;
       // A refused call ends the run. The script's own result or error is not
       // returned: a script must not learn more by catching the refusal.
       // FR-17: a run ended by a switch says which side-effecting calls it had already made.
