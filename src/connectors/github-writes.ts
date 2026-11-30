@@ -8,8 +8,10 @@
  * checked set.
  *
  * One tool: `add_issue_label`. It was chosen first because it publishes no text
- * a script wrote beyond a short label name, is undone in one step, and changes
- * nothing when made twice.
+ * a script wrote, is undone in one step, and changes nothing when made twice. The
+ * label is one of a short approved list (`APPROVED_LABELS`), never a name the
+ * script made up: a free name of fifty characters could carry an internal
+ * identifier or a figure into a public place.
  *
  * What is fixed here and cannot be changed by a script:
  *
@@ -17,7 +19,7 @@
  *   - the address: the repository is named by GitHub's own number for it, taken
  *     from the targets the door checked against the project's grant, never by
  *     the owner and name in the arguments;
- *   - the method and the body: one POST of one label name;
+ *   - the method and the body: one POST of one label name from the approved list;
  *   - the credential: read when the request is sent, never in a result or error.
  */
 import { UpstreamToolError } from "../broker/broker";
@@ -27,9 +29,14 @@ import type { ToolDefinitionRecord } from "../registry/definition";
 import { approve, type Pin } from "../registry/registry";
 import { GITHUB_API, GITHUB_API_VERSION, githubEffect, githubPinsAndPolicy, githubRepositoryTarget, segment, type GithubConnectorDeps } from "./github";
 
-/** A label's name: short, plain, starting with a letter or digit. Nothing that could carry a sentence. */
-export const LABEL_PATTERN = "^[A-Za-z0-9][A-Za-z0-9 _.:-]{0,49}$";
-const LABEL = new RegExp(LABEL_PATTERN);
+/**
+ * The only labels the tool may add. They are the labels the project's repository had on
+ * 2026-11-30, so GitHub creates none. A script chooses among these and can write no name
+ * of its own. Changing the list changes the tool's definition and so its pin: it is a
+ * change the project owner sees and approves.
+ */
+export const APPROVED_LABELS: readonly string[] = ["accessibility", "bug", "documentation", "duplicate", "enhancement", "good first issue", "help wanted", "invalid", "question", "wontfix"];
+const APPROVED: ReadonlySet<string> = new Set(APPROVED_LABELS);
 const NAME = { type: "string", minLength: 1, maxLength: 100, pattern: "^[A-Za-z0-9_.-]+$" } as const;
 
 export const ADD_ISSUE_LABEL = "add_issue_label";
@@ -39,14 +46,14 @@ export const GITHUB_WRITE_TOOL_DEFINITIONS: readonly ToolDefinitionRecord[] = [
   {
     server: "github",
     tool: ADD_ISSUE_LABEL,
-    description: "Adds one label to an issue or pull request. Writes: the label is added after the script ends. Adding a label the issue already has changes nothing.",
+    description: "Adds one label, from a fixed list, to an issue or pull request. Writes: the label is added after the script ends. Adding a label the issue already has changes nothing.",
     inputSchema: {
       type: "object",
       properties: {
         owner: { ...NAME, description: "The account that owns the repository." },
         repo: { ...NAME, description: "The repository name." },
         issue_number: { type: "integer", minimum: 1, maximum: 100_000_000, description: "The issue or pull request number." },
-        label: { type: "string", minLength: 1, maxLength: 50, pattern: LABEL_PATTERN, description: "The label's name. A label that does not exist yet is created." },
+        label: { type: "string", enum: [...APPROVED_LABELS], description: "The label's name. Only these labels can be added." },
       },
       required: ["owner", "repo", "issue_number", "label"],
       additionalProperties: false,
@@ -64,13 +71,13 @@ const DRAFTS: Readonly<Record<string, Omit<PolicyRecord, "definitionHash">>> = {
     dataClass: "internal",
     tier: 1,
     sensitive: false,
-    // A label's name is seen by anyone who can see the repository. A run that has read
-    // something sensitive may not make this call: the list of destinations is empty.
+    // Which label, on which issue, is seen by anyone who can see the repository. A run that
+    // has read something sensitive may not make this call: the list of destinations is empty.
     outbound: true,
     destinationAllowlist: [],
     quotas: { callsPerRun: 5, callsPerDay: 5 },
     writesCode: false,
-    compensation: "Remove the label from the issue on GitHub. If the label did not exist before, delete it from the repository's labels.",
+    compensation: "Remove the label from the issue on GitHub.",
   },
 };
 
@@ -142,7 +149,8 @@ export function githubWriteSend(deps: GithubWriteDeps): WriteDoor["send"] {
     const issue = given.issue_number;
     const label = given.label;
     if (typeof issue !== "number" || !Number.isSafeInteger(issue) || issue < 1) throw new UpstreamToolError('the argument "issue_number" must be a whole number from 1');
-    if (typeof label !== "string" || !LABEL.test(label)) throw new UpstreamToolError('the argument "label" is not a plain label name');
+    // Asked again here, whatever the definition let through: only a label on the approved list is sent.
+    if (typeof label !== "string" || !APPROVED.has(label)) throw new UpstreamToolError('the argument "label" is not one of the approved labels');
     const status = await githubPost(deps, `${GITHUB_API}/repositories/${repository}/issues/${segment(issue, "issue_number")}/labels`, JSON.stringify({ labels: [label] }));
     return { added: label, issue, status };
   };

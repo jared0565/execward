@@ -10,13 +10,13 @@ import { memoryQuotaStore } from "../src/broker/quotas";
 import { grantedDoor } from "../src/broker/write-door";
 import { quotaWriteLedger } from "../src/broker/write-ledger";
 import { GITHUB_API, githubPinsAndPolicy, githubUpstream } from "../src/connectors/github";
-import { ADD_ISSUE_LABEL, GITHUB_WRITE_TOOL_DEFINITIONS, githubAllPins, githubToolEffect, githubWritePinsAndPolicy, githubWriteSend, githubWriteTargets, LABEL_PATTERN } from "../src/connectors/github-writes";
+import { ADD_ISSUE_LABEL, APPROVED_LABELS, GITHUB_WRITE_TOOL_DEFINITIONS, githubAllPins, githubToolEffect, githubWritePinsAndPolicy, githubWriteSend, githubWriteTargets } from "../src/connectors/github-writes";
 import { policyRecordSchema, type PolicyRecord } from "../src/contracts/policy";
 import { registry } from "../src/registry/registry";
 
 const TOKEN = "fake-installation-token-for-tests";
 const MINE = "github:repository:1467671311";
-const ARGS = { owner: "someone", repo: "thing", issue_number: 7, label: "needs-triage" };
+const ARGS = { owner: "someone", repo: "thing", issue_number: 7, label: "help wanted" };
 
 interface Sent {
   readonly url: string;
@@ -34,7 +34,7 @@ function github(options: { readonly repositoryId?: unknown; readonly status?: nu
       sent.push({ url, method: init.method, headers: init.headers, ...(init.body === undefined ? {} : { body: init.body }) });
       if (options.down) throw new Error(`connect failed with ${TOKEN}`);
       if (init.method === "GET") return Response.json({ id: options.repositoryId ?? 1467671311, full_name: "someone/thing" });
-      return new Response(options.reply ?? '[{"name":"needs-triage","description":"words another person wrote"}]', { status: options.status ?? 200 });
+      return new Response(options.reply ?? '[{"name":"help wanted","description":"words another person wrote"}]', { status: options.status ?? 200 });
     },
   };
   return { sent, deps, writes: () => sent.filter((request) => request.method !== "GET") };
@@ -47,12 +47,14 @@ const label = async (): Promise<PolicyRecord> => {
 };
 
 describe("the first tool that writes: its definition and policy", () => {
-  it("takes an owner, a repository, an issue number and a plain label name, and nothing else", () => {
+  it("takes an owner, a repository, an issue number and one of the approved labels, and nothing else", () => {
     const definition = GITHUB_WRITE_TOOL_DEFINITIONS.find((found) => found.tool === ADD_ISSUE_LABEL);
     expect(definition?.inputSchema).toMatchObject({ required: ["owner", "repo", "issue_number", "label"], additionalProperties: false });
-    const pattern = new RegExp(LABEL_PATTERN);
-    for (const fine of ["bug", "needs-triage", "area: broker", "v1.2", "P0"]) expect(pattern.test(fine), fine).toBe(true);
-    for (const refused of ["", " bug", "-bug", "a".repeat(51), "two\nlines", "see https://example.com/x", "<b>", "naïve", "a,b"]) expect(pattern.test(refused), refused).toBe(false);
+    // The label is a choice from a list, with no pattern a script could write a name to fit.
+    const label = (definition?.inputSchema as { properties: { label: Record<string, unknown> } }).properties.label;
+    expect(label.enum).toEqual([...APPROVED_LABELS]);
+    expect(label.pattern).toBeUndefined();
+    expect(APPROVED_LABELS).toEqual(["accessibility", "bug", "documentation", "duplicate", "enhancement", "good first issue", "help wanted", "invalid", "question", "wontfix"]);
   });
 
   it("is a tier-1 write, from scripts only, that says how it is undone and is limited in a day", async () => {
@@ -110,11 +112,11 @@ describe("sending the label", () => {
     const { sent, deps } = github();
     const answer = await githubWriteSend(deps)({ record: await label(), args: ARGS, targets: [MINE] });
     expect(sent.length).toBe(1);
-    expect(sent[0]).toMatchObject({ method: "POST", url: `${GITHUB_API}/repositories/1467671311/issues/7/labels`, body: '{"labels":["needs-triage"]}' });
+    expect(sent[0]).toMatchObject({ method: "POST", url: `${GITHUB_API}/repositories/1467671311/issues/7/labels`, body: '{"labels":["help wanted"]}' });
     expect(sent[0]?.url).not.toContain("someone");
     expect(sent[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
     // Nothing of GitHub's reply comes back: it holds words other people wrote.
-    expect(answer).toEqual({ added: "needs-triage", issue: 7, status: 200 });
+    expect(answer).toEqual({ added: "help wanted", issue: 7, status: 200 });
     expect(JSON.stringify(answer)).not.toContain("another person");
   });
 
@@ -127,9 +129,9 @@ describe("sending the label", () => {
     }
   });
 
-  it("sends nothing for arguments that are not an issue number and a plain label, though the broker checked them first", async () => {
+  it("sends nothing for arguments that are not an issue number and an approved label, though the broker checked them first", async () => {
     const record = await label();
-    for (const args of [{ ...ARGS, issue_number: "7/../8" }, { ...ARGS, issue_number: 0 }, { ...ARGS, issue_number: 1.5 }, { ...ARGS, label: "two\nlines" }, { ...ARGS, label: ["bug"] }, { ...ARGS, label: undefined }, null]) {
+    for (const args of [{ ...ARGS, issue_number: "7/../8" }, { ...ARGS, issue_number: 0 }, { ...ARGS, issue_number: 1.5 }, { ...ARGS, label: "needs-triage" }, { ...ARGS, label: "Bug" }, { ...ARGS, label: "invoice 4471 unpaid" }, { ...ARGS, label: "toString" }, { ...ARGS, label: ["bug"] }, { ...ARGS, label: undefined }, null]) {
       const { sent, deps } = github();
       await expect(githubWriteSend(deps)({ record, args, targets: [MINE] })).rejects.toThrow();
       expect(sent).toEqual([]);
@@ -222,6 +224,8 @@ describe("the label tool through the broker, with its door and a project's grant
     const { api, host } = await world();
     const run = host();
     await expect(run.callTool("github_add_issue_label", { ...ARGS, label: "please read https://example.com" })).rejects.toThrow("schema_invalid");
+    // A short plain name the owner did not approve: it could carry a figure or an identifier.
+    await expect(run.callTool("github_add_issue_label", { ...ARGS, label: "acct-88213" })).rejects.toThrow("schema_invalid");
     await expect(run.callTool("github_add_issue_label", { ...ARGS, body: "more" })).rejects.toThrow("schema_invalid");
     expect(run.writes).toEqual([]);
     expect(api.sent).toEqual([]);

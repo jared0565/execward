@@ -36,41 +36,45 @@ async function run(body: unknown): Promise<Reply> {
 }
 
 const MINE = 1467671311;
-// A label of its own for each run of these tests: the ledger remembers a write for days.
-const LABEL = `test-${Date.now().toString(36)}`;
+// The label is one of the approved ones. The issue number is this run's own: the ledger
+// remembers a write for days, and a write is the project, the tool and its exact arguments.
+const LABEL = "help wanted";
+const ISSUE = 1_000 + (Date.now() % 90_000_000);
 
 describe("the label tool on Cloudflare, with GitHub made up (task 3.1.3)", () => {
   it("records the label, sends it once to the repository by its number, and does not send it again", async () => {
-    const first = await run({ project: "execward", repositoryId: MINE, issue: 7, label: LABEL });
+    const first = await run({ project: "execward", repositoryId: MINE, issue: ISSUE, label: LABEL });
     expect(first).toMatchObject({ recorded: "recorded", status: "committed" });
     expect(first.alreadyMade).toBeUndefined();
-    expect(first.posts).toEqual([`https://api.github.com/repositories/${MINE}/issues/7/labels`]);
+    expect(first.posts).toEqual([`https://api.github.com/repositories/${MINE}/issues/${ISSUE}/labels`]);
     expect(first.bodies).toEqual([JSON.stringify({ labels: [LABEL] })]);
     // Another run, another request to the Worker: only the database remembers.
-    const second = await run({ project: "execward", repositoryId: MINE, issue: 7, label: LABEL });
+    const second = await run({ project: "execward", repositoryId: MINE, issue: ISSUE, label: LABEL });
     expect(second).toMatchObject({ recorded: "recorded", status: "committed", alreadyMade: true });
     expect(second.posts).toEqual([]);
   });
 
   it("sends the same label for another issue: it is a different write", async () => {
-    const other = await run({ project: "execward", repositoryId: MINE, issue: 8, label: LABEL });
+    const other = await run({ project: "execward", repositoryId: MINE, issue: ISSUE + 1, label: LABEL });
     expect(other).toMatchObject({ status: "committed" });
     expect(other.posts.length).toBe(1);
   });
 
   it("refuses the label for a repository the project was not given, and sends nothing", async () => {
-    const reply = await run({ project: "execward", repositoryId: 999, issue: 7, label: `${LABEL}-a` });
+    const reply = await run({ project: "execward", repositoryId: 999, issue: ISSUE + 2, label: LABEL });
     expect(reply).toMatchObject({ recorded: "policy_denied", posts: [] });
   });
 
   it("refuses it in a project that has no grant, and sends nothing", async () => {
-    const reply = await run({ project: "some-other-project", repositoryId: MINE, issue: 7, label: `${LABEL}-b` });
+    const reply = await run({ project: "some-other-project", repositoryId: MINE, issue: ISSUE + 3, label: LABEL });
     expect(reply).toMatchObject({ recorded: "policy_denied", posts: [] });
   });
 
-  it("refuses a label that is not a plain name, and sends nothing", async () => {
-    const reply = await run({ project: "execward", repositoryId: MINE, issue: 7, label: "see https://example.com/x" });
-    expect(reply.recorded).not.toBe("recorded");
-    expect(reply.posts).toEqual([]);
+  it("refuses a label that is not on the approved list, however plain, and sends nothing", async () => {
+    for (const label of ["see https://example.com/x", "acct-88213", "Bug"]) {
+      const reply = await run({ project: "execward", repositoryId: MINE, issue: ISSUE + 4, label });
+      expect(reply.recorded, label).not.toBe("recorded");
+      expect(reply.posts).toEqual([]);
+    }
   });
 });

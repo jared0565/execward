@@ -14,6 +14,10 @@ describe("the label tool end to end, with GitHub made up", () => {
     const ledger = memoryQuotaStore();
     const first = await labelWriteRun({ project: "execward", repositoryId: MINE, issue: 7, label: "bug" }, ledger);
     expect(first).toEqual({ recorded: "recorded", status: "committed", posts: [`https://api.github.com/repositories/${MINE}/issues/7/labels`], bodies: ['{"labels":["bug"]}'] });
+    // A plain name that is not on the approved list is refused before anything is recorded.
+    const made = await labelWriteRun({ project: "execward", repositoryId: MINE, issue: 7, label: "acct-88213" }, ledger);
+    expect(made.recorded).not.toBe("recorded");
+    expect(made.posts).toEqual([]);
     const second = await labelWriteRun({ project: "execward", repositoryId: MINE, issue: 7, label: "bug" }, ledger);
     expect(second).toEqual({ recorded: "recorded", status: "committed", alreadyMade: true, posts: [], bodies: [] });
   });
