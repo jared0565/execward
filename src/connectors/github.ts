@@ -5,8 +5,8 @@
  * REST API. Three things are fixed here and cannot be changed by a script:
  *
  *   - the host: every request goes to api.github.com;
- *   - the method: every request is a GET. There is no code path that writes.
- *     The door for writes at the foot of this file sends nothing;
+ *   - the method: every request is a GET. There is no code path here that
+ *     writes. The door for writes is in ./github-writes.ts;
  *   - the credential: it is read from the host's secret store when a request
  *     is sent, and is never in a script's inputs, a result or an error.
  *
@@ -16,7 +16,7 @@
  */
 import type { Upstream } from "../broker/broker";
 import { UpstreamToolError } from "../broker/broker";
-import type { EffectOf, TargetsOf, WriteDoor } from "../broker/write-door";
+import type { EffectOf } from "../broker/write-door";
 import type { PolicyRecord } from "../contracts/policy";
 import { approve, type Pin } from "../registry/registry";
 import type { ToolDefinitionRecord } from "../registry/definition";
@@ -546,8 +546,9 @@ export function githubUpstream(deps: GithubConnectorDeps): Upstream {
 
 /**
  * What this connector says each of its tools does, whatever a policy record says
- * (review of task 3.1.3, finding F3). Every tool it knows reads. A tool it does not
- * know has no answer, and the broker then refuses to call it as a read.
+ * (review of task 3.1.3, finding F3). Every tool in this file reads. A tool it does not
+ * know has no answer, and the broker then refuses to call it as a read. Production asks
+ * `githubToolEffect` in ./github-writes.ts, which also knows the tools that write.
  */
 export const githubEffect: EffectOf = (record) => (record.server === "github" && SPEC_BY_TOOL.has(record.tool) ? "read" : undefined);
 
@@ -561,24 +562,4 @@ export async function githubRepositoryTarget(deps: GithubConnectorDeps, owner: u
   const id = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as { id?: unknown }).id : undefined;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) throw new UpstreamToolError("GitHub did not say which repository this is");
   return `github:repository:${id}`;
-}
-
-/**
- * What a call to a GitHub tool that writes would change. This connector has no such
- * tool, so it can tell for none, and every write is refused. The first tool that
- * writes adds its own line here, using `githubRepositoryTarget`.
- */
-export function githubWriteTargets(): TargetsOf {
-  return async () => undefined;
-}
-
-/**
- * The door a GitHub write is sent through. It is not `githubUpstream`, which can only
- * send GET and is for reads. This connector has no tool that writes, so it sends nothing.
- */
-export function githubWriteSend(): WriteDoor["send"] {
-  // A tool that writes must send to the repositories in `targets`, by their numbers.
-  return async ({ record }) => {
-    throw new UpstreamToolError(`the GitHub connector has no tool that writes, so "${record.tool}" was not sent`);
-  };
 }

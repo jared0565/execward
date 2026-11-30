@@ -17,7 +17,7 @@ import type { PolicyRecord } from "../contracts/policy";
 import { DefinitionChangedError } from "../registry/definition";
 import { changeSetHash, changeSetProblems, needsApproval, type PlannedWrite } from "./change-set";
 import { checkCodeWrites, type CodeWriteGate } from "./code-writes";
-import { sameTargets, type WriteDoor } from "./write-door";
+import { MAX_WRITE_TARGETS, sameTargets, type WriteDoor } from "./write-door";
 import type { WriteLedger } from "./write-ledger";
 
 /** One write that was sent and accepted. Nothing of the tool's answer is kept but its size. */
@@ -148,7 +148,11 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
    */
   const outsideGrant = async (write: PlannedWrite, record: PolicyRecord): Promise<ExecWardError | undefined> => {
     const kept = write.targets ?? [];
-    if (!Array.isArray(kept) || !kept.every((target) => typeof target === "string")) return { code: "policy_denied", message: "the write was refused: what it would change was not kept with it" };
+    // A full list of names, each place looked at by its number: `every` passes over an empty
+    // place, and a stored set is not taken on trust (a note in the review of the fixes).
+    let full = Array.isArray(kept) && kept.length <= MAX_WRITE_TARGETS;
+    for (let at = 0; full && at < kept.length; at += 1) full = Object.hasOwn(kept, at) && typeof kept[at] === "string" && kept[at] !== "";
+    if (!full) return { code: "policy_denied", message: "the write was refused: what it would change was not kept with it" };
     try {
       const answer = await deps.door.check({ record, args: JSON.parse(write.argsJson) as unknown });
       if ("refused" in answer) return answer.refused;

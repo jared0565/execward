@@ -13,7 +13,7 @@ import { memoryPolicyStore, pathOf } from "../src/broker/policy-store";
 import { memoryQuotaStore } from "../src/broker/quotas";
 import { grantedDoor, MAX_WRITE_TARGETS, sameTargets, type TargetsOf, type WriteDoor } from "../src/broker/write-door";
 import { quotaWriteLedger, writeKey } from "../src/broker/write-ledger";
-import { GITHUB_API, githubEffect, githubRepositoryTarget, githubUpstream, githubWriteSend, githubWriteTargets } from "../src/connectors/github";
+import { GITHUB_API, githubEffect, githubRepositoryTarget, githubUpstream } from "../src/connectors/github";
 import type { PolicyRecord } from "../src/contracts/policy";
 import { record } from "./fixtures/policy";
 
@@ -227,6 +227,10 @@ describe("the code that sends a set asks the door again, at the moment of sendin
       expect(await commitChangeSet([planned(ISSUE, 1, 11, [])], deps)).toMatchObject({ status: "dropped" });
       expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: [11] as unknown as string[] }], deps)).toMatchObject({ status: "dropped" });
       expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: MINE as unknown as string[] }], deps)).toMatchObject({ status: "dropped" });
+      // A list with an empty place, an empty name, or more places than a write may have.
+      expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: new Array<string>(1) }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
+      expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: [""] }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
+      expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: new Array<string>(MAX_WRITE_TARGETS + 1).fill(MINE) }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
       expect(sent).toEqual([]);
     });
 
@@ -299,13 +303,7 @@ describe("the GitHub connector's side of the door", () => {
     expect(asked).toEqual([]);
   });
 
-  it("has no tool that writes: it can tell the target of none and sends none", async () => {
-    expect(await githubWriteTargets()({ record: ISSUE, args: { owner: "someone", repo: "thing" } })).toBeUndefined();
-    await expect(githubWriteSend()({ record: ISSUE, args: {}, targets: [] })).rejects.toThrow("no tool that writes");
-    // So production's door, whatever the grant, refuses every write today.
-    const door = grantedDoor({ targets: ["github:repository:1467671311"] }, githubWriteSend(), githubWriteTargets());
-    expect(await door.check({ record: ISSUE, args: { owner: "someone", repo: "thing" } })).toMatchObject(REFUSED);
-  });
+  // The connector's tools that write, and its door for them, are in test/github-writes.test.ts.
 
   it("hands over a file's contents only under a record that marks the tool sensitive, and asks GitHub nothing otherwise (finding F5)", async () => {
     const file = () => Response.json({ type: "file", path: "a.txt", sha: "s", size: 2, encoding: "base64", content: "aGk=" });
