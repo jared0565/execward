@@ -25,7 +25,8 @@ import { providerCeiling } from "../broker/exposure";
 import { d1PolicyStore, type D1Like } from "../broker/policy-store";
 import { directTools, wantsDirectTools, type DirectTool } from "../code-tool/direct";
 import type { PolicyRecord } from "../contracts/policy";
-import { githubEffect, githubPinsAndPolicy, githubUpstream, githubWriteSend, githubWriteTargets } from "../connectors/github";
+import { githubUpstream } from "../connectors/github";
+import { githubAllPins, githubToolEffect, githubWriteSend, githubWriteTargets } from "../connectors/github-writes";
 import { githubAppToken, type GithubAppSettings } from "../connectors/github-app";
 import { principalFromAccess, type AccessContext } from "../console/access";
 import type { WorkerLoader } from "../executor/dynamic-worker";
@@ -165,8 +166,9 @@ export function productionWrites(env: McpEnv, now: () => number): WritesWiring {
  * grant is refused every write.
  */
 export function productionWriteDoor(project: string): WriteDoor {
-  // Neither part takes the credential yet: the connector has no tool that writes.
-  return grantedDoor(ownerGrant(project), githubWriteSend(), githubWriteTargets());
+  // GitHub's own door for writes (src/connectors/github-writes.ts), through the guarded fetch.
+  const connector = { token: githubToken, fetch: outboundFetch() };
+  return grantedDoor(ownerGrant(project), githubWriteSend(connector), githubWriteTargets(connector));
 }
 
 /**
@@ -187,7 +189,7 @@ export function productionHeldSetCommitter(env: McpEnv, now: () => number): Held
       if (project === undefined) return dropped("the project has no record");
       if (project.clientChoice?.aiUse === "off") return dropped("the project's client has asked for no AI use");
       githubSettings = { appId: env.GITHUB_APP_ID, installationId: env.GITHUB_APP_INSTALLATION_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY };
-      const { pins } = await githubPinsAndPolicy();
+      const pins = await githubAllPins();
       const pinned = registry({ pins, current: async (path) => pins.find((pin) => pin.path === path)?.definition });
       deps = {
         store: d1PolicyStore(env.DB as D1Like),
@@ -212,7 +214,7 @@ export async function productionService(env: McpEnv, now: () => number, labels: 
   const { dynamicWorkerExecutor } = await import("../executor/dynamic-worker");
   githubSettings = { appId: env.GITHUB_APP_ID, installationId: env.GITHUB_APP_INSTALLATION_ID, privateKeyPem: env.GITHUB_APP_PRIVATE_KEY };
   // The GitHub tools' definitions are pinned from this build. Which of them may be called is the policy table's say.
-  const { pins } = await githubPinsAndPolicy();
+  const pins = await githubAllPins();
   const pinned = registry({ pins, current: async (path) => pins.find((pin) => pin.path === path)?.definition });
   return codeToolService({
     executor: dynamicWorkerExecutor(env.LOADER as WorkerLoader),
@@ -230,7 +232,7 @@ export async function productionService(env: McpEnv, now: () => number, labels: 
     // fails with "no credential"; until a tool is in the policy table, no call gets this far.
     upstream: githubUpstream({ token: githubToken, fetch: outboundFetch() }),
     // The connector's own word on what each tool does: a record cannot make a write into a read.
-    effectOf: githubEffect,
+    effectOf: githubToolEffect,
     definitionFor: (record) => pinned.definitionFor(record),
     docsFor: (path) => pinned.docsFor(path),
     // No level named: the default, summary since Gate 1.
@@ -302,7 +304,7 @@ export function productionAttempts(env: McpEnv, callerId: string, now: () => num
 export async function productionDirectTools(model: string | undefined, records: () => Promise<readonly PolicyRecord[]>): Promise<readonly DirectTool[]> {
   if (!wantsDirectTools(model)) return [];
   try {
-    const { pins } = await githubPinsAndPolicy();
+    const pins = await githubAllPins();
     // The route is not known from sign-in, so the most cautious ceiling applies, as for a run.
     return directTools(await records(), (path) => pins.find((pin) => pin.path === path)?.definition, providerCeiling("unknown"));
   } catch {
