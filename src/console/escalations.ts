@@ -439,9 +439,7 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
       }
       const toolPath = context.toolPath;
       if (input.trigger === "definition_changed" && toolPath !== undefined) {
-        await changeControl(system, { action: "block_tool", by: "execward", reason: `definition changed, ${item.id}` }, (state) =>
-          state.blockedTools.includes(toolPath) ? undefined : { ...state, blockedTools: [...state.blockedTools, toolPath] },
-        );
+        await blockChangedTool(system, toolPath, `definition changed, ${item.id}`);
       }
 
       const kept: EscalationItem = ownerPaused ? { ...item, ownerPaused: true } : item;
@@ -640,11 +638,24 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
 }
 
 /** Sends a task closed by the code tool to the queue. For `attemptGate`'s `onEscalate`. */
+/**
+ * Blocks a tool whose definition no longer matches its pin, until the owner reviews it.
+ * Blocking twice changes nothing. It is its own step, apart from raising an item, because
+ * only the first failure in a project raises one: a second tool found changed at the same
+ * moment must still be blocked (finding F4 of the review of the fixes, 2026-11-30).
+ * `toolPath` must come from the broker or the committer as a field, never from an error's words.
+ */
+export async function blockChangedTool(deps: Pick<EscalationDeps, "control" | "audit">, toolPath: string, reason: string): Promise<void> {
+  await changeControl(deps, { action: "block_tool", by: "execward", reason }, (state) => (state.blockedTools.includes(toolPath) ? undefined : { ...state, blockedTools: [...state.blockedTools, toolPath] }));
+}
+
 export function escalationHook(queue: EscalationQueue, project: string, context: EscalationContext = {}): (escalation: Escalation) => Promise<void> {
   return async (escalation) => {
     const trigger = triggerFor(escalation);
     if (trigger === undefined) return;
     // Awaited: the project is paused before the reply that caused it is handed over.
-    await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error, context });
+    // The tool a run was refused at comes with the escalation, and is passed on unless the caller named one.
+    const named = escalation.tool !== undefined && context.toolPath === undefined ? { ...context, toolPath: escalation.tool } : context;
+    await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error, context: named });
   };
 }

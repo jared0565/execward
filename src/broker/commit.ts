@@ -34,8 +34,11 @@ export type CommitOutcome =
   | { readonly status: "nothing" }
   /** Every write was sent and accepted, in order. */
   | { readonly status: "committed"; readonly hash: string; readonly done: readonly CommittedWrite[] }
-  /** A check failed before anything was sent. Nothing was written. */
-  | { readonly status: "dropped"; readonly error: ExecWardError }
+  /**
+   * A check failed before anything was sent. Nothing was written. `tool` is the path of a
+   * tool whose definition no longer matches its pin, when that is why.
+   */
+  | { readonly status: "dropped"; readonly error: ExecWardError; readonly tool?: string }
   /**
    * Every check passed, and the set needs the owner's approval before it is sent
    * (FR-11). Nothing was written. `writes` is the set as it was checked and hashed.
@@ -51,7 +54,7 @@ export type CommitOutcome =
    * Sending stopped at write `failedAt`. Those in `done` were made and stand; that
    * one may or may not have been made; none after it was sent.
    */
-  | { readonly status: "stopped"; readonly hash: string; readonly done: readonly CommittedWrite[]; readonly failedAt: number; readonly error: ExecWardError };
+  | { readonly status: "stopped"; readonly hash: string; readonly done: readonly CommittedWrite[]; readonly failedAt: number; readonly error: ExecWardError; readonly tool?: string };
 
 export interface CommitDeps {
   /** Each tool's policy record as it stands now. */
@@ -80,8 +83,11 @@ export interface Approval {
   readonly hash: string;
 }
 
+/** The words a set dropped whole begins with. They are true only when nothing was sent. */
+const DROPPED_WHOLE = "the change set was dropped and nothing was written: ";
+
 function dropped(code: ExecWardError["code"], why: string): CommitOutcome {
-  return { status: "dropped", error: { code, message: `the change set was dropped and nothing was written: ${why}` } };
+  return { status: "dropped", error: { code, message: `${DROPPED_WHOLE}${why}` } };
 }
 
 /**
@@ -113,7 +119,8 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
       try {
         if ((await deps.definitionFor(record)) === undefined) return dropped("policy_denied", `"${path}" has no definition`);
       } catch (cause) {
-        if (cause instanceof DefinitionChangedError) return dropped("definition_changed", `the definition of "${path}" no longer matches its pin`);
+        // The tool is named as a field, for the owner's queue to block it by (finding F5 of the review of the fixes).
+        if (cause instanceof DefinitionChangedError) return { status: "dropped", error: { code: "definition_changed", message: `${DROPPED_WHOLE}the definition of "${path}" no longer matches its pin` }, tool: path };
         return dropped("policy_denied", `the definition of "${path}" is unavailable`);
       }
     }
@@ -241,7 +248,25 @@ export async function commitChangeSet(writes: readonly PlannedWrite[], deps: Com
     if ((stale && stale.status === "dropped") || fresh === undefined) {
       await ledger.unsent(write).catch(() => undefined);
       const why = stale && stale.status === "dropped" ? stale.error : ({ code: "policy_denied", message: "its tool has no policy record" } as const);
-      return stopped({ code: why.code, message: `write ${write.index} of ${writes.length} was not made: ${why.message}` });
+      // Earlier writes of this set may have been made, so the words for a set dropped whole are
+      // not repeated here (finding F7 of the review of the fixes).
+      const ended = stopped({ code: why.code, message: `write ${write.index} of ${writes.length} was not made: ${why.message.replace(DROPPED_WHOLE, "")}` });
+      return stale && stale.status === "dropped" && stale.tool !== undefined ? ({ ...ended, tool: stale.tool } as CommitOutcome) : ended;
+    }
+    // That reading waited on the database. A switch thrown meanwhile must still stop this write,
+    // so the switches are the last thing asked: nothing is awaited between this and the send
+    // (finding F1 of the review of the fixes, 2026-11-30).
+    if (deps.control) {
+      let off: ExecWardError | undefined;
+      try {
+        off = await deps.control(write.path);
+      } catch {
+        off = { code: "code_mode_off", message: "the control state is unavailable, so nothing more is written" };
+      }
+      if (off) {
+        await ledger.unsent(write).catch(() => undefined);
+        return stopped({ code: off.code === "code_mode_off" ? "code_mode_off" : "policy_denied", message: `write ${write.index} of ${writes.length} was not made: ${off.message}` });
+      }
     }
     let result: unknown;
     try {

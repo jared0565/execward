@@ -778,6 +778,8 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
         const outcome: CommitOutcome = recorded
           ? await host.commitWrites()
           : { status: "dropped", error: { code: "policy_denied", message: "the change set was dropped and nothing was written: the audit log is unavailable" } };
+        // A definition found changed while the set was being sent: the tool is named for the owner's queue.
+        if ((outcome.status === "dropped" || outcome.status === "stopped") && outcome.error.code === "definition_changed" && typeof outcome.tool === "string") note.tool = outcome.tool;
         if (outcome.status === "committed" || outcome.status === "stopped") {
           for (const write of outcome.done) {
             // FR-15: a write an earlier run had already made is listed, and is not counted as written by this run.
