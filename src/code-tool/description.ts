@@ -11,6 +11,20 @@
  */
 export const CODE_TOOL_NAME = "code";
 
+/**
+ * Added to the description only where a tool that writes is on the list (condition 5 of
+ * docs/reviews/3.1.3-wiring-review.md). Where none is, a model is told nothing about
+ * writes, because it can make none. Changing this text changes what a model is told: run
+ * the live known-answer calls after the deploy that first shows it.
+ */
+export const WRITES_GUIDANCE = [
+  "Some tools write. `describe` says so for each.",
+  "A write is not made while the script runs: the call returns `{ dryRun: true, change: n }`, not the tool's answer, so do not read a result from it.",
+  "The writes are checked together and made in order after the script ends. The report lists each one that was made.",
+  "If a write needs the owner's approval the run ends as `paused` and nothing is written until they approve. Do not ask for the same writes again.",
+  "Running the same script again does not repeat a write that was already made.",
+].join("\n");
+
 export const CODE_TOOL_DESCRIPTION = [
   "Run a short JavaScript script that calls tools and returns only what you need.",
   "Use it when a task needs several tool calls, a loop, filtering or a calculation over tool results.",
