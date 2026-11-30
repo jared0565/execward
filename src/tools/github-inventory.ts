@@ -27,6 +27,12 @@ const READ_ONLY = {
 /**
  * Tools that return names, numbers, states and titles. A private repository's
  * metadata is internal, not public.
+ *
+ * GitHub's own replies for these hold more: issue bodies, descriptions, release notes,
+ * whole commit messages. This class is only right because the connector never passes a
+ * reply on. It hands over a copy holding named fields, each string cut to one line
+ * (`SHAPES` in ../connectors/github.ts), and refuses a tool of this class that has no
+ * such list. Do not add a tool here without adding its list of fields there.
  */
 const METADATA = { ...READ_ONLY, dataClass: "internal", sensitive: false } as const;
 

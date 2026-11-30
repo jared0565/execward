@@ -43,7 +43,7 @@ import { grantedDoor, type WriteDoor } from "../broker/write-door";
 import { quotaWriteLedger } from "../broker/write-ledger";
 import { callGate } from "../console/control";
 import { heldWritesLookup } from "../console/held-writes";
-import { attemptKey, storedAttemptGate } from "../code-tool/stored-attempts";
+import { attemptKey, callerAttemptGates } from "../code-tool/stored-attempts";
 import type { AttemptGate } from "../code-tool/attempts";
 import { blockChangedTool, escalationQueue, triggerFor, type HeldSetCommitter } from "../console/escalations";
 import { d1AttemptStore, d1ControlStore, d1EscalationStore, d1ProjectStore, d1QuotaStore, d1SettingsSeenStore, d1StatsStore, type StateDatabase } from "../storage/d1-stores";
@@ -264,33 +264,36 @@ export async function productionService(env: McpEnv, now: () => number, labels: 
 /**
  * Where one caller stands in one project: failed runs in a row, kept in the database
  * because each request may reach a different copy of the Worker (task 2.1.5). A
- * closure goes to the owner's queue, and reopens when the owner deals with it.
+ * closure goes to the owner's queue, and reopens when the owner deals with it. A
+ * security failure closes every project to the caller, not only the one it happened in.
  */
 export function productionAttempts(env: McpEnv, callerId: string, now: () => number): (project: string) => Promise<AttemptGate> {
   const db = env.DB as StateDatabase & AuditDatabase;
   const escalations = d1EscalationStore(db);
   const queue = escalationQueue({ store: escalations, control: d1ControlStore(db), audit: auditLog(d1AuditStore(db), now), now, newId: () => crypto.randomUUID() });
-  return (project) =>
-    storedAttemptGate(
-      {
-        store: d1AttemptStore(db),
-        now,
-        async escalate(escalation) {
-          const trigger = triggerFor(escalation);
-          if (trigger === undefined) return undefined;
-          // The tool's name comes from the broker as a field, never out of the error's words. With it
-          // the queue can block a tool whose definition changed, as its item says it has.
-          return (await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error, ...(escalation.tool === undefined ? {} : { context: { toolPath: escalation.tool } }) })).id;
-        },
-        // Every changed definition blocks its tool, not only the one whose run tells the owner.
-        onChangedDefinition: (tool) => blockChangedTool({ control: d1ControlStore(db), audit: auditLog(d1AuditStore(db), now) }, tool, "definition changed"),
-        async stillOpen(id) {
-          const item = await escalations.get(id);
-          return item !== undefined && item.status === "open" && (item.expiresAt === null || item.expiresAt > now());
-        },
+  const store = d1AttemptStore(db);
+  const stillOpen = async (id: string): Promise<boolean> => {
+    const item = await escalations.get(id);
+    return item !== undefined && item.status === "open" && (item.expiresAt === null || item.expiresAt > now());
+  };
+  // A security failure in one project closes every project to this caller (./stored-attempts.ts).
+  return callerAttemptGates(
+    {
+      store,
+      now,
+      async raise(project, escalation) {
+        const trigger = triggerFor(escalation);
+        if (trigger === undefined) return undefined;
+        // The tool's name comes from the broker as a field, never out of the error's words. With it
+        // the queue can block a tool whose definition changed, as its item says it has.
+        return (await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error, ...(escalation.tool === undefined ? {} : { context: { toolPath: escalation.tool } }) })).id;
       },
-      attemptKey(callerId, project),
-    );
+      // Every changed definition blocks its tool, not only the one whose run tells the owner.
+      onChangedDefinition: (tool) => blockChangedTool({ control: d1ControlStore(db), audit: auditLog(d1AuditStore(db), now) }, tool, "definition changed"),
+      stillOpen,
+    },
+    callerId,
+  );
 }
 
 /**
