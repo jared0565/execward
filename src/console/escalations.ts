@@ -191,6 +191,9 @@ export const ESCALATION_MENU: Readonly<Record<Trigger, TriggerSpec>> = {
 export const HELD_SET_OPTIONS: readonly string[] = ["reject", "approve_as_shown"];
 
 /** What became of a held change set once the owner approved it. Counts and codes: never an argument. */
+/** What a changed-definition item says it did when it was not told which tool changed. */
+export const NOT_BLOCKED = "Tool not blocked: its name was not passed on. Each call to it is refused while its definition differs";
+
 export interface HeldSetResult {
   readonly status: Exclude<CommitOutcome["status"], "held">;
   readonly at: number;
@@ -407,7 +410,9 @@ export function escalationQueue(deps: EscalationDeps): EscalationQueue {
         context,
         options,
         recommended,
-        safeAction: spec.safeAction,
+        // An item must not say a tool was blocked when it was not told which tool
+        // (review of the door for writes, finding F8, 2026-11-29).
+        safeAction: input.trigger === "definition_changed" && context.toolPath === undefined ? NOT_BLOCKED : spec.safeAction,
         expiresAt: spec.expiresAfterMs === null ? null : now + spec.expiresAfterMs,
       };
 

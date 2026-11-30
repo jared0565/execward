@@ -276,7 +276,9 @@ export function productionAttempts(env: McpEnv, callerId: string, now: () => num
         async escalate(escalation) {
           const trigger = triggerFor(escalation);
           if (trigger === undefined) return undefined;
-          return (await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error })).id;
+          // The tool's name comes from the broker as a field, never out of the error's words. With it
+          // the queue can block a tool whose definition changed, as its item says it has.
+          return (await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error, ...(escalation.tool === undefined ? {} : { context: { toolPath: escalation.tool } }) })).id;
         },
         async stillOpen(id) {
           const item = await escalations.get(id);

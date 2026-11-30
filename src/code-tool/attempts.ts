@@ -21,6 +21,13 @@ export interface Escalation {
   /** The failure that caused it. */
   readonly error: ExecWardError;
   readonly runId: string;
+  /** The tool the run was refused at, when the broker knew it as a real tool. */
+  readonly tool?: string;
+}
+
+/** What a run's host learned that its output does not say. */
+export interface SettleDetail {
+  readonly tool?: string;
 }
 
 export interface AttemptGate {
@@ -33,7 +40,7 @@ export interface AttemptGate {
    * any escalation it caused has been dealt with, so that a project is paused
    * before the reply that caused the pause is handed over.
    */
-  settle(output: CodeToolOutput): Promise<void>;
+  settle(output: CodeToolOutput, detail?: SettleDetail): Promise<void>;
   /** Retries the model still has. 0 once the task is closed. */
   remaining(): number;
 }
@@ -54,10 +61,10 @@ export function attemptGate(options: AttemptGateOptions = {}): AttemptGate {
   let failuresInARow = 0;
   let closed: ExecWardError | undefined;
 
-  async function close(reason: EscalationReason, error: ExecWardError, runId: string, refusal: ExecWardError): Promise<void> {
+  async function close(reason: EscalationReason, error: ExecWardError, runId: string, refusal: ExecWardError, tool?: string): Promise<void> {
     closed = refusal;
     try {
-      await options.onEscalate?.({ reason, error, runId });
+      await options.onEscalate?.({ reason, error, runId, ...(tool === undefined ? {} : { tool }) });
     } catch {
       // The task is closed whether or not anyone could be told.
     }
@@ -67,7 +74,7 @@ export function attemptGate(options: AttemptGateOptions = {}): AttemptGate {
     blocked: () => closed,
     retries: () => failuresInARow,
     remaining: () => (closed ? 0 : Math.max(0, maxRetries - failuresInARow)),
-    async settle(output) {
+    async settle(output, detail) {
       // A refusal this gate caused is not a new failure.
       if (closed) return;
       if (output.status === "completed" || output.status === "paused") {
@@ -78,7 +85,7 @@ export function attemptGate(options: AttemptGateOptions = {}): AttemptGate {
       const spec = ERROR_CODES[error.code];
       if (spec.security) {
         // The refusal keeps the original code, so the reason stays visible.
-        return close("security", error, output.report.runId, { code: error.code, message: "this task was ended by a security failure and cannot be retried; it has been escalated" });
+        return close("security", error, output.report.runId, { code: error.code, message: "this task was ended by a security failure and cannot be retried; it has been escalated" }, detail?.tool);
       }
       if (!spec.retryable) {
         return close("not_retryable", error, output.report.runId, { code: error.code, message: "this task ended with a failure that a retry cannot fix; it has been escalated" });
