@@ -11,6 +11,8 @@
 import { CheckRunner, RegistryOnly } from "./check-runner";
 import { codeGateRun, type CodeGateRequest } from "./code-gate-route";
 import harness from "./harness";
+import { labelWriteRun, type LabelWriteRequest } from "./label-write-route";
+import { d1QuotaStore, type StateDatabase } from "../../src/storage/d1-stores";
 
 // The Durable Object class the container is bound to (wrangler.deployed.jsonc), and the
 // entry point its only allowed outbound requests pass through.
@@ -56,6 +58,17 @@ export default {
         return new Response("bad request", { status: 400 });
       }
       return Response.json(await codeGateRun(body, env.CHECK_RUNNER.getByName(crypto.randomUUID())));
+    }
+    // Task 3.1.3: the first tool that writes, end to end, with GitHub made up and the ledger in the real database.
+    if (new URL(request.url).pathname === "/label-write") {
+      if (request.method !== "POST") return new Response("not found", { status: 404 });
+      let body: LabelWriteRequest;
+      try {
+        body = (await request.json()) as LabelWriteRequest;
+      } catch {
+        return new Response("bad request", { status: 400 });
+      }
+      return Response.json(await labelWriteRun(body, d1QuotaStore(env.DB as unknown as StateDatabase)));
     }
     return harness.fetch(request, env);
   },
