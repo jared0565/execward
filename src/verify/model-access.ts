@@ -25,7 +25,43 @@ import type { DataClass } from "../contracts/policy";
 import { VERIFICATION_BUDGET } from "../limits";
 import type { OutboundFetch } from "../net/outbound";
 
-/** The one provider verification uses: the owner's decision of 2026-11-25. */
+export interface ModelPrice {
+  readonly usdPerMillionInputTokens: number;
+  readonly usdPerMillionOutputTokens: number;
+}
+
+export interface VerificationBudget {
+  readonly usdPerDay: number;
+  readonly usdPerMonth: number;
+}
+
+/**
+ * One provider verification may call (task 4.2.4, docs/decisions/review-levels.md). Each
+ * has its own of everything that decides where data goes and what is spent, so that
+ * adding a second one cannot widen the first:
+ *
+ *   - `route`: how its data terms were approved. It must be a route in `PROVIDER_ROUTES`,
+ *     so a provider whose terms nobody read cannot be described at all;
+ *   - `host` and `endpoint`: the one address its requests go to;
+ *   - `models`: the models it may be asked for, each with the price its spend is counted
+ *     at. A model listed for another provider cannot be called through this one;
+ *   - `budget` and `spendKey`: its own cap and its own count. One provider's spend does
+ *     not use up, and cannot hide in, another's.
+ */
+export interface VerificationProvider {
+  readonly id: string;
+  readonly route: ProviderRouteId;
+  readonly host: string;
+  readonly endpoint: string;
+  /** The name of the Worker secret that holds the key. */
+  readonly secret: string;
+  readonly models: Readonly<Record<string, ModelPrice>>;
+  readonly budget: VerificationBudget;
+  /** The name its spend is counted under. Different for every provider. */
+  readonly spendKey: string;
+}
+
+/** The one provider verification uses today: the owner's decision of 2026-11-25. */
 export const VERIFICATION_PROVIDER = {
   id: "openai",
   /** An API account under business terms: the only kind of route verification may use (docs/research/0.1.6-provider-data-terms.md). */
@@ -35,14 +71,6 @@ export const VERIFICATION_PROVIDER = {
   /** The name of the Worker secret that holds the key. */
   secret: "VERIFY_OPENAI_API_KEY",
 } as const satisfies { readonly id: string; readonly route: ProviderRouteId; readonly host: string; readonly endpoint: string; readonly secret: string };
-
-/** The hosts verification may call. Its own list: the connectors' fetch cannot reach these, and this one cannot reach theirs. */
-export const VERIFICATION_HOSTS: readonly string[] = [VERIFICATION_PROVIDER.host];
-
-export interface ModelPrice {
-  readonly usdPerMillionInputTokens: number;
-  readonly usdPerMillionOutputTokens: number;
-}
 
 /**
  * The models verification may use, each with the price its spend is counted at.
@@ -56,6 +84,50 @@ export interface ModelPrice {
 export const VERIFICATION_MODELS: Readonly<Record<string, ModelPrice>> = {
   "gpt-6-luna": { usdPerMillionInputTokens: 0.1, usdPerMillionOutputTokens: 0.5 },
 };
+
+/**
+ * Every provider verification may call. **One, today.** Adding one is a decision for the
+ * project owner: its data terms are read first and a route for it is added to
+ * `PROVIDER_ROUTES`, and its calls are billed by a company that must be named to them.
+ * The first keeps the name its spend was always counted under.
+ */
+export const VERIFICATION_PROVIDERS: readonly VerificationProvider[] = [
+  { ...VERIFICATION_PROVIDER, models: VERIFICATION_MODELS, budget: VERIFICATION_BUDGET, spendKey: "verification-spend" },
+];
+
+/** The hosts verification may call. Its own list: the connectors' fetch cannot reach these, and this one cannot reach theirs. */
+export const VERIFICATION_HOSTS: readonly string[] = VERIFICATION_PROVIDERS.map((provider) => provider.host);
+
+/**
+ * Why a list of providers must not be used, or `undefined` when it is sound: an address
+ * that is not on the provider's own host, or two providers sharing a name, a host, a
+ * count of spend or a model. Checked when access is built, so a mistake stops every call.
+ */
+export function providersProblem(providers: readonly VerificationProvider[]): string | undefined {
+  const seen = { id: new Set<string>(), host: new Set<string>(), spendKey: new Set<string>(), model: new Set<string>() };
+  for (const provider of providers) {
+    let url: URL | undefined;
+    try {
+      url = new URL(provider.endpoint);
+    } catch {
+      // Not an address. Refused below.
+    }
+    if (url === undefined || url.protocol !== "https:" || url.host !== provider.host) return `the address of "${provider.id}" is not on its own host`;
+    if (provider.id === "" || provider.spendKey === "" || provider.secret === "") return "a provider has no name, no count of spend or no secret";
+    if (seen.id.has(provider.id)) return `two providers are named "${provider.id}"`;
+    if (seen.host.has(provider.host)) return `two providers share the host of "${provider.id}"`;
+    if (seen.spendKey.has(provider.spendKey)) return `two providers share a count of spend, "${provider.spendKey}"`;
+    seen.id.add(provider.id);
+    seen.host.add(provider.host);
+    seen.spendKey.add(provider.spendKey);
+    for (const model of Object.keys(provider.models)) {
+      // One model name, one provider: otherwise which company is asked, and billed, would depend on order.
+      if (seen.model.has(model)) return `the model "${model}" is listed for two providers`;
+      seen.model.add(model);
+    }
+  }
+  return undefined;
+}
 
 export const VERIFICATION_LIMITS = {
   maxOutputTokens: 16_000,
@@ -112,7 +184,8 @@ export interface VerificationUsageRecord {
   readonly purpose: VerificationPurpose;
   readonly project: string;
   readonly runId?: string;
-  readonly provider: typeof VERIFICATION_PROVIDER.id;
+  /** The provider that was asked, and so the company that bills the call. */
+  readonly provider: string;
   readonly route: ProviderRouteId;
   readonly model: string;
   readonly inputTokens: number;
@@ -133,22 +206,24 @@ export function memoryVerificationSink(): VerificationSink & { readonly records:
   return { records, write: async (record) => void records.push(record) };
 }
 
-export interface VerificationBudget {
-  readonly usdPerDay: number;
-  readonly usdPerMonth: number;
-}
-
 export interface VerificationDeps {
-  /** Gives the dedicated key at the moment a request is sent. `undefined` when there is none. */
-  readonly credential: () => string | undefined | Promise<string | undefined>;
-  /** Must be an `outboundFetch` limited to `VERIFICATION_HOSTS`. */
+  /**
+   * Gives the dedicated key at the moment a request is sent. `undefined` when there is none.
+   * It is told which provider the request is for, and must give that provider's key only.
+   */
+  readonly credential: (provider: VerificationProvider) => string | undefined | Promise<string | undefined>;
+  /** Must be an `outboundFetch` limited to the hosts of the providers in use. */
   readonly fetch: OutboundFetch;
   readonly quotas: QuotaStore;
   readonly sink: VerificationSink;
   readonly now: () => number;
+  /** The first provider's models, when not its own list. For tests. */
   readonly models?: Readonly<Record<string, ModelPrice>>;
+  /** The first provider's cap, when not its own. For tests. */
   readonly budget?: VerificationBudget;
   readonly gate?: Gate;
+  /** The providers that may be called. Left out: `VERIFICATION_PROVIDERS`. */
+  readonly providers?: readonly VerificationProvider[];
 }
 
 export interface VerificationReply {
@@ -166,7 +241,6 @@ export interface VerificationAccess {
 const DAY = 24 * 60 * 60_000;
 /** A fixed 30-day window stands in for a calendar month, as for the platform's spend caps. */
 const MONTH = 30 * DAY;
-const SPEND_KEY = "verification-spend";
 /** Tokens the provider adds around a request's text. An allowance, so the amount set aside is not too small. */
 const FRAMING_TOKENS = 64;
 
@@ -229,13 +303,16 @@ export async function textWithin(response: Response, maxBytes: number): Promise<
 }
 
 export function verificationAccess(deps: VerificationDeps): VerificationAccess {
-  const models = deps.models ?? VERIFICATION_MODELS;
-  const budget = deps.budget ?? VERIFICATION_BUDGET;
   const gate = deps.gate ?? CLIENT_DATA_GATE;
-  const { route } = VERIFICATION_PROVIDER;
+  const given = deps.providers ?? VERIFICATION_PROVIDERS;
+  // `models` and `budget` stand in for the first provider's own, as they did when there was one.
+  const providers = given.map((provider, at) => (at === 0 ? { ...provider, models: deps.models ?? provider.models, budget: deps.budget ?? provider.budget } : provider));
+  const unsound = providersProblem(providers);
 
-  /** Sets `amount` aside in both windows. Returns the refusal, or `undefined` when it fits. */
-  async function setAside(amount: number, now: number): Promise<VerificationRefused | undefined> {
+  /** Sets `amount` aside in both of the provider's windows. Returns the refusal, or `undefined` when it fits. */
+  async function setAside(provider: VerificationProvider, amount: number, now: number): Promise<VerificationRefused | undefined> {
+    const SPEND_KEY = provider.spendKey;
+    const budget = provider.budget;
     let day = false;
     try {
       const dayTotal = await deps.quotas.add(SPEND_KEY, DAY, amount, now);
@@ -258,8 +335,13 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
 
   return {
     async call(request) {
-      const price = Object.hasOwn(models, request.model) ? models[request.model] : undefined;
-      if (price === undefined) throw new VerificationRefused("model_not_approved", "the model is not one verification may use");
+      if (unsound !== undefined) throw new VerificationRefused("bad_request", `verification's providers are not set up soundly: ${unsound}`);
+      // The model decides the provider: a model is listed for one provider only.
+      const provider = providers.find((candidate) => Object.hasOwn(candidate.models, request.model));
+      const price = provider?.models[request.model];
+      if (provider === undefined || price === undefined) throw new VerificationRefused("model_not_approved", "the model is not one verification may use");
+      const { route } = provider;
+      const SPEND_KEY = provider.spendKey;
 
       // FR-38: the same rule a run's result meets on its way to the working model's provider.
       const ceiling = providerCeiling(route, gate);
@@ -281,18 +363,18 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
       const bodyBytes = new TextEncoder().encode(body).length;
       if (bodyBytes > VERIFICATION_LIMITS.maxRequestBytes) throw new VerificationRefused("bad_request", "the request is larger than verification sends");
 
-      const key = await deps.credential();
+      const key = await deps.credential(provider);
       if (typeof key !== "string" || key === "") throw new VerificationRefused("no_credential", "verification has no credential");
 
       // The most this call could cost. A token is never shorter than a byte, so the bytes bound the input tokens.
       const most = costMicros(price, bodyBytes + FRAMING_TOKENS, request.maxOutputTokens);
       const now = deps.now();
-      const refusal = await setAside(most, now);
+      const refusal = await setAside(provider, most, now);
       if (refusal !== undefined) throw refusal;
 
       let response: Response;
       try {
-        response = await deps.fetch(VERIFICATION_PROVIDER.endpoint, {
+        response = await deps.fetch(provider.endpoint, {
           method: "POST",
           headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
           body,
@@ -333,7 +415,7 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
         purpose: request.purpose,
         project: request.project,
         ...(request.runId === undefined ? {} : { runId: request.runId }),
-        provider: VERIFICATION_PROVIDER.id,
+        provider: provider.id,
         route,
         model: request.model,
         inputTokens,
