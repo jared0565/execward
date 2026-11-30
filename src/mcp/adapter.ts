@@ -20,7 +20,7 @@
 import { createMcpHandler, McpServer, type StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { attemptGate, closedGate, type AttemptGate } from "../code-tool/attempts";
 import { UNKNOWN_PROJECT } from "../code-tool/run";
-import { CODE_TOOL_DESCRIPTION, CODE_TOOL_NAME } from "../code-tool/description";
+import { CODE_TOOL_DESCRIPTION, CODE_TOOL_NAME, WRITES_GUIDANCE } from "../code-tool/description";
 import { BOTH_DOORS_GUIDANCE, DirectCallError, directCallScript, type DirectTool } from "../code-tool/direct";
 import { presentForModel } from "../code-tool/present";
 import { codeToolInputSchema } from "../contracts/code-tool";
@@ -53,6 +53,12 @@ export interface McpCaller {
    * one-line script by the same service, so it meets every control a script meets.
    */
   readonly directTools?: readonly DirectTool[];
+  /**
+   * True when a tool that writes is on the list a script can call. The `code` tool is then
+   * not announced as read-only, and its description says how writes are made (condition 5
+   * of docs/reviews/3.1.3-wiring-review.md). Left out or false, both are as they were.
+   */
+  readonly writesListed?: boolean;
 }
 
 /**
@@ -110,10 +116,11 @@ export function mcpAdapter(deps: { readonly service: CodeToolService }): McpAdap
           CODE_TOOL_NAME,
           {
             title: "Run a script over the approved tools",
-            description: direct.length === 0 ? CODE_TOOL_DESCRIPTION : `${CODE_TOOL_DESCRIPTION}\n\n${BOTH_DOORS_GUIDANCE}`,
+            description: [CODE_TOOL_DESCRIPTION, ...(caller.writesListed === true ? [WRITES_GUIDANCE] : []), ...(direct.length === 0 ? [] : [BOTH_DOORS_GUIDANCE])].join("\n\n"),
             inputSchema: codeToolInputSchema,
-            // Phase 2 wraps read-only tools only. This is a hint to the client, not a control.
-            annotations: { readOnlyHint: true, openWorldHint: true },
+            // A hint to the client, not a control. It says "reads only" only while no tool that
+            // writes is listed: a client may skip its own confirmation for a tool marked so.
+            annotations: { readOnlyHint: caller.writesListed !== true, openWorldHint: true },
           },
           (input) => run(input),
         );

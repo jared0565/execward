@@ -294,6 +294,20 @@ export function productionAttempts(env: McpEnv, callerId: string, now: () => num
 }
 
 /**
+ * Whether the policy table lists a tool that writes and that a script may call. It decides
+ * what a client is told about the `code` tool, and nothing else: whether a write is
+ * recorded is the broker's say for each run. A table that cannot be read answers no; the
+ * run that follows is then refused anyway.
+ */
+export async function writeToolListed(records: () => Promise<readonly PolicyRecord[]>): Promise<boolean> {
+  try {
+    return (await records()).some((record) => record.tier !== 0 && record.callerRule !== "direct");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The looking-around tools to list beside `code`, for a client that says it runs a model
  * the guard is for (task 2.1.9). For anyone else, and when the policy table cannot be
  * read, none: the code tool is then the only tool, as before.
@@ -343,12 +357,17 @@ export async function mcpResponse(
   const noticesFor =
     service === undefined ? (project: string) => switchNotices({ store: d1SettingsSeenStore(db), control: d1ControlStore(db), now }, attemptKey(principal.id, project), project) : undefined;
   const labels = callerLabels(request);
-  const listed = await productionDirectTools(labels.model, policyRecords ?? (() => d1PolicyStore(env.DB as D1Like).list()));
+  // The policy table is read at most once for this request, for both questions asked of it.
+  let read: Promise<readonly PolicyRecord[]> | undefined;
+  const records = (): Promise<readonly PolicyRecord[]> => (read ??= (policyRecords ?? (() => d1PolicyStore(env.DB as D1Like).list()))());
+  const listed = await productionDirectTools(labels.model, records);
+  const writesListed = await writeToolListed(records);
   return mcpAdapter({ service: service ?? (await productionService(env, now, labels)) }).serve(request, {
     providerRoute: "unknown",
     // Who a held set of writes is held for: the signed-in owner, as Access gave it.
     user: principal.id,
     ...(listed.length === 0 ? {} : { directTools: listed }),
+    ...(writesListed ? { writesListed: true } : {}),
     ...(attempts === undefined ? {} : { attemptsFor: attempts }),
     ...(noticesFor === undefined ? {} : { noticesFor }),
     // Production only: with a service passed in, a test decides what its service knows.
