@@ -139,8 +139,10 @@ project owner to set.
 
 ## The tasks
 
-`TASKS.md`, section 4.2 (tasks 4.2.1 to 4.2.9). None is started. Task 4.2.1 is the
-project owner's approval of this design.
+`TASKS.md`, section 4.2 (tasks 4.2.1 to 4.2.9). Done: 4.2.1 (approved), 4.2.2 (the
+data terms) and 4.2.4 (verification can describe more than one provider, each with
+its own host, models, cap and count of spend). Production still has one provider:
+adding another is the project owner's decision, after its terms are read.
 
 ## Sources, read on 2026-11-30
 
