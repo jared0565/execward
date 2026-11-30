@@ -241,6 +241,22 @@ Exit: restore test passed, alerts fired in a drill, and the multi-tenant decisio
 | 4.1.5 | Record the multi-tenant decision | Phase 4 scope; Sandbox choice | — | Isolate or microVM decision recorded with reasons | — | Not started |
 | 4.1.6 | Prove the Phase 4 exit | Phase 4 exit | 4.1.1 to 4.1.5 | Restore test passed, alerts fired in the drill and the multi-tenant decision recorded | — | Not started |
 
+### 4.2 Review levels: internal or paid, set by plan
+
+A design, not approved (docs/decisions/review-levels.md, 2026-11-30). Nothing here starts, and nothing here spends, without the project owner's go-ahead. Each row that can bill names who sends the bill.
+
+| ID | Task | Traces to | Depends on | Done when | Priority | Status |
+|---|---|---|---|---|---|---|
+| 4.2.1 | Approve or change the design of the four review levels | FR-48; FR-51; owner's request 2026-11-30 | — | The project owner has approved docs/decisions/review-levels.md, or said what to change | P1 | Not started |
+| 4.2.2 | Read and record Cloudflare's data terms for hosted models, and check the account's plan and which models it may call | FR-51; 0.1.6 | 4.2.1 | A research note says whether a hosted model may see each data class, and which models the account can call. No bill | P1 | Not started |
+| 4.2.3 | Measure a Cloudflare-hosted model on the reviewer's five known-answer cases | FR-45; FR-48 | 4.2.2 | The score is recorded beside the present reviewer's. Bills Cloudflare if over the free daily allowance: needs the owner's approval with a cap first | P1 | Not started |
+| 4.2.4 | Let verification call more than one provider, each with its own host list, model list, price and cap | FR-51 | 4.2.1 | A call to a model or host that is not listed for its provider is refused before anything is sent; each provider's spend is counted apart | P1 | Not started |
+| 4.2.5 | Build level 2: the internal reviewer on a hosted model | FR-48 | 4.2.3, 4.2.4 | The reviewer's fixed limits are unchanged; both reviewer cases in the adversarial suite pass at this level | P1 | Not started |
+| 4.2.6 | Build level 3: the subscriber's own key | FR-48; NFR: secrets | 4.2.4, 4.1.5 | The key is held as a secret, never logged or shown to a script; the subscriber's provider bills them directly; a missing or refused key leaves the result unreviewed and says so | P2 | Not started |
+| 4.2.7 | Set a review level per project from its plan, and say in the run report which level and which service reviewed | FR-39; FR-48 | 4.2.5 | A project cannot be set above its plan; the report names the level and the service; a contract version records the change | P1 | Not started |
+| 4.2.8 | Fall back when a cap or the free allowance is spent, and say so | FR-51 | 4.2.7 | A spent allowance is seen to drop one level or to leave the result unreviewed, with the reason in the report; never silently | P1 | Not started |
+| 4.2.9 | Cut the cost of the review of our own code: changed files and scanner findings only, small model first | Owner's rule on spending, 2026-11-30 | — | The script sends only the change and its context; a small model's findings are compared with those on file before it is relied on. Bills OpenAI: each run needs the owner's approval with a cap | P1 | Not started |
+
 ## Ongoing: governance and operations
 
 These run alongside the phases, at the cadence the Governance section sets. G.4 and G.7 are gates in their own right: the runbook before Gate 1, the data checks before any real client data.
