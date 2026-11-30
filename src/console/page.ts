@@ -142,7 +142,7 @@ const showQueue = (body) => {
       const calls = el("ol", undefined, "calls");
       for (const write of writes) {
         const line = el("li");
-        line.append(el("code", write.path), el("span", (write.tier === 2 ? "Needs your approval." : "Would run without asking you, if it were alone.") + " Server: " + write.server + ". Tool: " + write.tool + ".", "note"), el("pre", write.arguments));
+        line.append(el("code", write.path), el("span", (write.tier === 2 ? "Needs your approval." : "Would run without asking you, if it were alone.") + " Server: " + write.server + ". Tool: " + write.tool + ". " + ((write.targets || []).length > 0 ? "It changes: " + write.targets.join(", ") + "." : "It does not say what it changes."), "note"), el("pre", write.arguments));
         calls.append(line);
       }
       card.append(calls);

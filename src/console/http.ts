@@ -13,6 +13,7 @@ import type { StatsReport } from "../meter/stats";
 import { renderArguments } from "../broker/change-set";
 import { DependencyListError, typedDependencyList } from "../broker/dependency-list";
 import type { ClientChoice } from "../broker/exposure";
+import { MAX_WRITE_TARGETS } from "../broker/write-door";
 import { DATA_CLASSES, type DataClass } from "../contracts/policy";
 import type { ClientChoices } from "./client-choice";
 import { ConsoleAccessError, ConsoleChangeError, type OwnerConsole, type Principal } from "./console";
@@ -56,13 +57,33 @@ export interface QueueItemView {
   readonly changeSet?: {
     /** Sent back with an approval, so that what was read is what is approved. */
     readonly hash: string;
-    readonly writes: readonly { readonly index: number; readonly path: string; readonly server: string; readonly tool: string; readonly tier: number; readonly arguments: string }[];
+    readonly writes: readonly { readonly index: number; readonly path: string; readonly server: string; readonly tool: string; readonly tier: number; readonly arguments: string; readonly targets: readonly string[] }[];
     /** The dependencies the set adds or changes, kept only if they are plain package names. */
     readonly newDependencies?: readonly string[];
   };
   readonly safeAction: string;
   readonly recommended: { readonly optionId: string; readonly rule: string };
   readonly options: readonly { readonly id: string; readonly label: string; readonly effect: string; readonly reversible: boolean; readonly needsReason: boolean }[];
+}
+
+/** A target as the door for writes names one: a kind and a number or plain name, such as `github:repository:12`. */
+const PLAIN_TARGET = /^[a-z0-9-]{1,30}:[a-z0-9-]{1,30}:[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * What a held write would change, for the owner to read (a note in the review of the door
+ * for writes). The door worked the targets out; the page is still given only ones that are
+ * plain, so a stored set cannot put other text in front of the owner. One that is not is
+ * shown as that, never left out: the owner must not read a shorter list than the write has.
+ */
+export function shownTargets(targets: unknown): string[] {
+  if (!Array.isArray(targets)) return [];
+  const shown: string[] = [];
+  for (let at = 0; at < targets.length && at < MAX_WRITE_TARGETS; at += 1) {
+    const target: unknown = targets[at];
+    shown.push(typeof target === "string" && PLAIN_TARGET.test(target) ? target : "(a target that cannot be shown)");
+  }
+  if (targets.length > MAX_WRITE_TARGETS) shown.push("(and more than a write may have)");
+  return shown;
 }
 
 export function queueItemView(item: EscalationItem): QueueItemView {
@@ -82,7 +103,7 @@ export function queueItemView(item: EscalationItem): QueueItemView {
       : {
           changeSet: {
             hash: item.changeSet.hash,
-            writes: item.changeSet.writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, arguments: renderArguments(write.argsJson) })),
+            writes: item.changeSet.writes.map((write) => ({ index: write.index, path: write.path, server: write.server, tool: write.tool, tier: write.tier, arguments: renderArguments(write.argsJson), targets: shownTargets(write.targets) })),
             ...(item.changeSet.newDependencies?.length ? { newDependencies: item.changeSet.newDependencies.filter((name) => /^npm:[a-z0-9@/._-]{1,214}$/.test(name)).slice(0, 50) } : {}),
           },
         }),
