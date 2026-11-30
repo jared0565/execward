@@ -166,9 +166,13 @@ export async function countCall(context: QuotaContext, path: string, toolCallsPe
 }
 
 /** Gives back calls that were counted ahead and not made. A failure leaves them counted, which errs towards refusing. */
-export async function returnCalls(context: QuotaContext, path: string, toolCallsPerDay: number | undefined, amount: number): Promise<void> {
+export async function returnCalls(context: QuotaContext, path: string, toolCallsPerDay: number | undefined, amount: number, day?: number): Promise<void> {
   if (amount <= 0) return;
   const now = context.now();
+  // `day` is the day the calls were counted in. Once it has ended they are not handed back:
+  // the new day never counted them. The one reading of the clock decides both this and the
+  // counter that is changed below.
+  if (day !== undefined && Math.floor(now / DAY) !== day) return;
   try {
     await context.store.add(`calls:${context.project}`, DAY, -amount, now);
     if (toolCallsPerDay !== undefined) await context.store.add(`calls:${context.project}:${path}`, DAY, -amount, now);

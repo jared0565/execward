@@ -44,7 +44,7 @@ import { callGate } from "../console/control";
 import { heldWritesLookup } from "../console/held-writes";
 import { attemptKey, storedAttemptGate } from "../code-tool/stored-attempts";
 import type { AttemptGate } from "../code-tool/attempts";
-import { escalationQueue, triggerFor, type HeldSetCommitter } from "../console/escalations";
+import { blockChangedTool, escalationQueue, triggerFor, type HeldSetCommitter } from "../console/escalations";
 import { d1AttemptStore, d1ControlStore, d1EscalationStore, d1ProjectStore, d1QuotaStore, d1SettingsSeenStore, d1StatsStore, type StateDatabase } from "../storage/d1-stores";
 import { productionReviewer } from "../verify/production";
 import { quotaNetSavingStore } from "../meter/net-saving";
@@ -280,6 +280,8 @@ export function productionAttempts(env: McpEnv, callerId: string, now: () => num
           // the queue can block a tool whose definition changed, as its item says it has.
           return (await queue.raise({ trigger, project, runId: escalation.runId, error: escalation.error, ...(escalation.tool === undefined ? {} : { context: { toolPath: escalation.tool } }) })).id;
         },
+        // Every changed definition blocks its tool, not only the one whose run tells the owner.
+        onChangedDefinition: (tool) => blockChangedTool({ control: d1ControlStore(db), audit: auditLog(d1AuditStore(db), now) }, tool, "definition changed"),
         async stillOpen(id) {
           const item = await escalations.get(id);
           return item !== undefined && item.status === "open" && (item.expiresAt === null || item.expiresAt > now());

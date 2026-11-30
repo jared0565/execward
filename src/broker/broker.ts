@@ -325,6 +325,16 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       ahead.block = 1;
       ahead.day = today();
     }
+    // The tool's daily limit is read with its record each time. Calls counted ahead under a
+    // limit that has since changed are handed back under the limit they were counted under,
+    // and counting starts again under the new one (finding F3 of the review of the fixes).
+    if (ahead.limit !== record.quotas.callsPerDay) {
+      const back = { left: ahead.left, limit: ahead.limit, day: ahead.day };
+      ahead.left = 0;
+      ahead.block = 1;
+      ahead.limit = record.quotas.callsPerDay;
+      await returnCalls(quotas, path, back.limit, back.left, back.day);
+    }
     if (ahead.left === 0) {
       // Several calls to one tool can be here at once (a script may start many together).
       // Each is credited exactly what it counted, held in a variable of its own: reading the
@@ -410,7 +420,9 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       // Only calls counted today are handed back: yesterday's count is no longer anyone's limit.
       const unused = [...counted].filter(([, ahead]) => ahead.left > 0 && ahead.day === today());
       counted.clear();
-      for (const [path, ahead] of unused) await returnCalls(quotas, path, ahead.limit, ahead.left);
+      // Each is handed back only to the day it was counted in: midnight can pass between one
+      // and the next (finding F2 of the review of the fixes).
+      for (const [path, ahead] of unused) await returnCalls(quotas, path, ahead.limit, ahead.left, ahead.day);
     },
     provenance() {
       return { dataClass: this.dataClass(), records: reads.reduce((sum, read) => sum + read.records, 0) };
@@ -495,6 +507,11 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       checkDataFlow(path, record, args, destinations);
       await checkQuotas(path, record);
 
+      // The switches were asked before the policy, the definition and the quotas were read, and
+      // each of those waits. They are asked again now, so a kill, pause or block set meanwhile
+      // stops this call (finding F9 of the review of the fixes, 2026-11-30).
+      await switches(path);
+
       // The checks above wait on stores. Meanwhile a sibling call may have been refused, a
       // switch thrown or the time limit reached. Nothing is sent upstream for a run that is over.
       guard(path);
@@ -536,6 +553,9 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         const targets = "refused" in answer ? [] : answer.targets;
         plannedBytes += new TextEncoder().encode(argsJson).length;
         if (plannedBytes > CHANGE_SET_LIMITS.maxBytes) end("quota_exceeded", path, `the run's limit of ${CHANGE_SET_LIMITS.maxBytes} bytes of write arguments was reached`);
+        // Asked again here, with nothing awaited before the write is kept: several writes can
+        // have passed the first count together and waited on the door (finding F6 of the review of the fixes).
+        if (planned.length >= CHANGE_SET_LIMITS.maxWrites) end("quota_exceeded", path, `the run's limit of ${CHANGE_SET_LIMITS.maxWrites} writes was reached`);
         const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record), ...(targets.length > 0 ? { targets } : {}) };
         planned.push(write);
         return dryRunAnswer(write.index);

@@ -105,6 +105,11 @@ export interface StoredAttemptDeps {
    * the owner's queue item, or `undefined` when the closure is not one for the queue.
    */
   readonly escalate?: (escalation: Escalation) => Promise<string | undefined>;
+  /**
+   * Called for every run that ended because a tool's definition changed, with that tool's
+   * path, whether or not this run is the one that closes the project and tells the owner.
+   */
+  readonly onChangedDefinition?: (tool: string) => Promise<unknown>;
   /** Whether a queue item is still waiting for the owner. */
   readonly stillOpen?: (escalationId: string) => Promise<boolean>;
   /** Failures that are not the model's: refused by a switch the owner threw. */
@@ -161,6 +166,13 @@ export async function storedAttemptGate(deps: StoredAttemptDeps, key: string): P
     remaining: () => (closed ? 0 : Math.max(0, maxRetries - failures)),
     async settle(output, detail) {
       const now = deps.now();
+      if (output.status !== "completed" && output.status !== "paused" && output.error.code === "definition_changed" && detail?.tool !== undefined) {
+        try {
+          await deps.onChangedDefinition?.(detail.tool);
+        } catch {
+          // Each call to the tool is still refused while its definition differs.
+        }
+      }
       if (closed) {
         // An attempt while closed: the wait to reopen starts again.
         await deps.store.touch(key, now);
