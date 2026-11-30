@@ -243,12 +243,12 @@ Exit: restore test passed, alerts fired in a drill, and the multi-tenant decisio
 
 ### 4.2 Review levels: internal or paid, set by plan
 
-A design, not approved (docs/decisions/review-levels.md, 2026-11-30). Nothing here starts, and nothing here spends, without the project owner's go-ahead. Each row that can bill names who sends the bill.
+A design the project owner approved on 2026-11-30 (docs/decisions/review-levels.md). Nothing here spends without the project owner's go-ahead for that step. Each row that can bill names who sends the bill.
 
 | ID | Task | Traces to | Depends on | Done when | Priority | Status |
 |---|---|---|---|---|---|---|
-| 4.2.1 | Approve or change the design of the four review levels | FR-48; FR-51; owner's request 2026-11-30 | — | The project owner has approved docs/decisions/review-levels.md, or said what to change | P1 | Not started |
-| 4.2.2 | Read and record Cloudflare's data terms for hosted models, and check the account's plan and which models it may call | FR-51; 0.1.6 | 4.2.1 | A research note says whether a hosted model may see each data class, and which models the account can call. No bill | P1 | Not started |
+| 4.2.1 | Approve or change the design of the four review levels | FR-48; FR-51; owner's request 2026-11-30 | — | The project owner has approved docs/decisions/review-levels.md, or said what to change. Done 2026-11-30: approved by option question, "Approve, start free steps (Recommended)" | P1 | Done |
+| 4.2.2 | Read and record Cloudflare's data terms for hosted models, and check the account's plan and which models it may call | FR-51; 0.1.6 | 4.2.1 | A research note says whether a hosted model may see each data class, and which models the account can call. No bill. Done 2026-11-30 (docs/research/4.2.2-cloudflare-hosted-models.md): Cloudflare says it does not train on, or keep, content sent for plain inference; 25 text models are listed for the account. Left for the owner: which agreement the account is under, and its plan, which could not be read (403). Until confirmed, the route is for internal data only | P1 | Done |
 | 4.2.3 | Measure a Cloudflare-hosted model on the reviewer's five known-answer cases | FR-45; FR-48 | 4.2.2 | The score is recorded beside the present reviewer's. Bills Cloudflare if over the free daily allowance: needs the owner's approval with a cap first | P1 | Not started |
 | 4.2.4 | Let verification call more than one provider, each with its own host list, model list, price and cap | FR-51 | 4.2.1 | A call to a model or host that is not listed for its provider is refused before anything is sent; each provider's spend is counted apart | P1 | Not started |
 | 4.2.5 | Build level 2: the internal reviewer on a hosted model | FR-48 | 4.2.3, 4.2.4 | The reviewer's fixed limits are unchanged; both reviewer cases in the adversarial suite pass at this level | P1 | Not started |
