@@ -5,13 +5,21 @@ name: Sandbox on Cloudflare
 # deployed (npm run deploy:test-worker), not this commit's code: CI holds no Cloudflare
 # credential and cannot deploy.
 #
-# Kept apart from ci.yml, which must have no conditions. This one needs one: pull
-# requests from forks get no secrets, so they skip it.
+# It starts only by hand, never by itself. 16 of its cases start real Cloudflare
+# containers, which Cloudflare bills. The project owner's rule is that anything that can
+# cost money is asked first, with a way to skip it, and logged: see
+# docs/governance/spend-log.md. Until 2026-12-19 this ran on every pull request and on
+# every push to main, with nobody asked.
+#
+# Kept apart from ci.yml, which must have no conditions.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: "The project owner's approval for this paid run: the date and the option they chose. It is kept with the run and copied into the spend log."
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -23,9 +31,23 @@ concurrency:
 
 jobs:
   deployed:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
+      # First, so the record exists even if a later step fails. The words come in through
+      # the environment, never pasted into the command line.
+      - name: Record who approved this paid run
+        run: |
+          {
+            echo "## Paid run: Sandbox on Cloudflare"
+            echo
+            echo "- Billed by: Cloudflare (containers on the test Worker)"
+            echo "- Started by: $STARTED_BY"
+            echo "- Approval, as given when it was started: $APPROVAL"
+            echo "- To be entered in docs/governance/spend-log.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          APPROVAL: ${{ inputs.approval }}
+          STARTED_BY: ${{ github.actor }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:

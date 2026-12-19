@@ -1,0 +1,163 @@
+# Spend log: what was asked, what was spent
+
+Task G.15. This is the project's record of money: every time something that can cost
+money was asked for, run, skipped or refused. It is kept for accounting and for audit.
+Newest entries first.
+
+## The rule
+
+The project owner set it in two steps.
+
+- **2026-11-30:** "This repo has used too much budget money already, avoid spending on
+  test. Spending has to be approved by a user always to avoid surprises on bills. Also
+  in this repo, inform me of what app is requiring the bill."
+- **2026-12-19:** anything that involves money to run must be asked first, with bypass as
+  one of the options; and where money is involved, everything must be logged properly,
+  for accounting and audit.
+
+What that means here:
+
+1. **Nothing that can bill starts by itself.** A workflow, a timer or a script that
+   spends without a person having been asked is a fault to be fixed or put to the owner.
+2. **Before a paid run, one question.** It names the service that sends the bill, the
+   cap, and what the money buys. One of its options is always **Bypass**.
+3. **Bypass means: skip the paid step and carry on without it, spending nothing.** The
+   option says what is lost by skipping. This is how Claude reads the owner's word; the
+   owner has not yet confirmed the reading. It does not mean going ahead without asking.
+4. **Every money event gets a row below:** a paid run, a bypass, a call a provider
+   refused, and a paid thing found to have run without anyone being asked.
+5. **An amount says who reported it.** A script's own figure, a provider's bill and an
+   estimate are different things and are never written as if they were the same.
+
+## How a row is written
+
+| Field | What goes in it |
+|---|---|
+| When | Date and time in UTC |
+| What | What was to be run and why |
+| Billed by | The service that sends the bill |
+| Asked and answered | The question put to the owner and the option they chose, in their words. "Not asked" when nobody was |
+| Cap | The most the owner approved for it |
+| Amount | What was spent, and who reported the figure. "Not known" when no figure exists |
+| Evidence | The pull request, the run's id, the file with the reply |
+
+A row is added in the same pull request as the work, or straight after the run. A row is
+never edited to change what happened; a correction is a new row that names the old one.
+
+## The log, from 2026-12-19
+
+| When | What | Billed by | Asked and answered | Cap | Amount | Evidence |
+|---|---|---|---|---|---|---|
+| 2026-12-19, about 16:25 UTC | A live check on production after the deploy of the dependency patch (pull request 173): one run through the sandbox | Cloudflare | Not asked, so not run | None | $0. Nothing was run | The deploy's own check passed (`npm run check:deployed`), which only reads settings from Cloudflare |
+| 2026-12-19, about 15:30 and 15:40 UTC | Whether GitHub may go on starting the sandbox tests on Cloudflare by itself, twice for each pull request | Cloudflare | Asked twice by option question. The owner chose none of the options and gave the rule of 2026-12-19 instead. Result: the workflow now starts only by hand, and each start must carry the owner's approval in words | None | $0. Nothing was run | The pull request that started this log; `.github/workflows/deployed.yml` |
+
+## Paid things found to have run without anyone being asked
+
+**The sandbox tests on GitHub.** Until 2026-12-19 the workflow "Sandbox on Cloudflare"
+ran `npm run test:deployed` on every pull request and again on every push to `main`.
+Counted on GitHub on 2026-12-19 (`gh run list --workflow deployed.yml`):
+
+- 238 runs in all, from 2026-11-23 to 2026-11-30: 119 on pull requests, 119 on pushes.
+  Every case that runs a script makes a sandbox on Cloudflare.
+- 53 of them came after the cases that start containers were merged
+  (2026-11-29 02:21 UTC, pull request 145). Those 16 cases are in
+  `test/deployed/checks.deployed.ts`.
+- 10 of them came after the rule of 2026-11-30, for pull requests 167 to 171. The
+  commit messages and descriptions of those five pull requests say the deployed tests
+  were left out. That was true of the check chain on the owner's machine and **wrong
+  about GitHub**, which ran them twice each.
+
+**What it cost is not known.** No one has read Cloudflare's bill from a session. The
+last run was on 2026-11-30, so nothing has been added since.
+
+## What can bill, and how each is started
+
+Read from the code and the workflows on 2026-12-19. "Asked first" is the state after the
+pull request that started this log.
+
+| What | Billed by | How it starts | Asked first | Where it is recorded |
+|---|---|---|---|---|
+| The deployed tests (`npm run test:deployed`): the sandbox cases on the test Worker, 16 of which start containers | Cloudflare | By hand: the check chain in its `deployed` mode, or the start button of the GitHub workflow | Yes, from 2026-12-19 | Here. GitHub keeps each run with the approval that was typed in |
+| Each sandbox run on Cloudflare: a run on production, a live check after a deploy, each deployed test case that runs a script | Cloudflare. The plan includes 1,000 new Dynamic Workers a month; beyond that each is $0.002, if every run counts as one. See `docs/research/0.1.2-dynamic-workers.md`: that is an assumption and is not confirmed | By use of the service; by a live check; by the deployed tests | **Not settled.** A live check after a deploy has not been asked for one by one. To be put to the owner | The audit log on production records each run's start and end |
+| Review of the code by another model family (`scripts/sandbox-review.ts`) | OpenAI | By hand, with a cap given on the command line | Yes | Here, and the review's own record under `docs/reviews/` |
+| The reviewer's daily check on production (`src/worker/scheduled.ts`, once a day on the timer) | OpenAI | **By itself** | **No.** Code holds all verification to $1 a day and $10 a month (`VERIFICATION_BUDGET` in `src/limits.ts`). To be put to the owner | The audit log on production, and a line `execward_verification` in the platform's log for each call |
+| The reviewer on a run (`src/verify/production.ts`) | OpenAI | By use: a run that is reviewed | Under the same budget; not asked run by run | The same two places |
+| The eval scripts (`scripts/eval-suite.ts`, `scripts/eval-one.ts`) and `scripts/app-real-run.ts` | OpenRouter, OpenAI or Anthropic, by the route chosen | By hand | Yes | Here, and the record of the task they were run for |
+| Email from the Worker: an urgent item's first email, a reminder every hour while it stays open, and the daily digest | Cloudflare. `docs/decisions/1.6.7-email.md` says the plan includes 3,000 a month, then $0.35 for each 1,000 | **By itself** | No. An urgent item left open sends about 24 a day | The audit log on production, as the count each round sent |
+| The production Worker itself: its plan, requests, the five-minute timer, the database, the daily backup | Cloudflare | It is always on | It is the cost of running the service. The plan and the agreement are not confirmed | Cloudflare's bill |
+| GitHub's own workflows: tests, code scanning, the weekly advisory check | GitHub. It states that standard runners are free for a public repository, which this one is; not checked against a bill | By themselves | No money is expected | GitHub's run list |
+
+Not covered by this log: the cost of the Claude Code sessions that do the work, which is
+the owner's own plan with Anthropic; and aramid's scheduled model review, which runs
+outside this repository, so which service bills it cannot be seen from here.
+
+## Earlier spending, as the repository's records state it
+
+Copied on 2026-12-19 from the records named in the last column, each read at the line
+given. **These are the figures the scripts reported or the records state. None has
+been checked against a bill.** A model call's figure is the tokens used times the price
+list, not what the provider charged.
+
+| When | What | Billed by | Cap the owner approved | Amount, as the record states it | Record |
+|---|---|---|---|---|---|
+| 2026-11-22 | All eval work of the day: trial runs, the 30-task suite, a golden-task run that ran the whole suite by mistake until its cap stopped it, the tool-search pilots, the 600-run baseline and one re-run | OpenRouter, and Anthropic and OpenAI directly. The records give the split only in part | None stated. Each run had its own cap on the command line | about $2.93 | `docs/research/0.2.5-baseline-report.md` line 177. Its parts are in `docs/decisions/0.2.2-eval-harness-and-routes.md`, `0.2.3-eval-tasks.md`, `0.2.3-fixture-github-backend.md`, `0.2.4-golden-tasks.md` and `0.2.5-tool-search-arm.md`; they are inside this figure and must not be added to it |
+| 2026-11-23 | Two real runs of the test app (task 1.9.2) | Anthropic and OpenAI directly | $1 | $0.007 and $0.012 | `docs/decisions/1.9.2-test-app.md` lines 74 and 88 |
+| by 2026-11-23 | The code arm of the eval (task 1.9.5) | Anthropic and OpenAI directly | $5 for the eval | $1.55 | `docs/research/1.9.5-code-arm-report.md` line 72 |
+| by 2026-11-23 | Trial changes to the tool's description (task 1.9.6) | Not stated in the record | The same $5 | about 11 cents. The record's running total against the $5 is $1.66 | `docs/decisions/1.9.6-description-both-families.md` line 75 |
+| 2026-11-23 | Review of the sandbox by another model family (task 1.9.7) | OpenAI | $2 | $0.36 | `docs/reviews/1.9.7-sandbox-review.md` line 16 |
+| by 2026-11-25 | Measurements for the Haiku guard (task 2.1.9), three runs | Not stated in the record | about 10 cents, then about 15 more | 26 cents. The record's running total against the $5 is about $1.96 | `docs/decisions/2.1.9-haiku-guard.md` line 47 |
+| 2026-11-25 | The reviewer's first three live calls on production (task 2.2.3) | OpenAI, on verification's own key | $0.25 | $0.000216 | `docs/decisions/2.2.3-reviewer.md` line 87 |
+| 2026-11-26 | The reviewer's first daily check on production (task 2.2.4), and one reviewed run | OpenAI | Not asked. Verification's budget of $1 a day | $0.000308 and $0.000073. The first record says there was no other use that day; the two are not reconciled | `docs/decisions/2.2.4-reviewer-daily-check.md` line 78; `docs/decisions/2.1.8-live-checks.md` line 43 |
+| 2026-11-26 | Second review of the sandbox (task 2.3.3) | OpenAI | $1 | $0.61 | `docs/reviews/2.3.3-sandbox-review.md` line 19 |
+| 2026-11-29 | Review of the code for writes, three calls (task G.14) | OpenAI | $5 for the first run, which covered two calls; $2 for the third | $0.95, $1.01 and $0.99 | `docs/reviews/G.10-writes-review.md` lines 34, 95 and 123 |
+| 2026-11-29 | Review of the wiring for writes (task 3.1.3) | OpenAI | $2 | $1.16 | `docs/reviews/3.1.3-wiring-review.md` line 28 |
+| 2026-11-29 | Review of the door for writes | OpenAI | $2 | $1.22 | `docs/reviews/3.1.3-write-door-review.md` line 26 |
+| 2026-11-30 | Review of the fixes to the door for writes | OpenAI | $2 | $1.34 | `docs/reviews/3.1.3-fixes-review.md` line 22 |
+| 2026-11-30 | Review of the label tool. **Refused by OpenAI before it ran:** the organization had reached its own spend limit | OpenAI | $2 | $0. Nothing was sent | `docs/decisions/3.1.3-first-write-tool.md` lines 75 and 76 |
+| from 2026-11-29 | Containers for the test runner, on the test Worker | Cloudflare | $2 a month, approved 2026-11-29. The rule of 2026-11-30 replaced it | Not known | `docs/decisions/3.2.1-code-writes.md` line 58 |
+
+**Added up, the records come to about $12.51 of model calls between 2026-11-22 and
+2026-11-30:** $2.93, $0.019, $1.55, $0.11, $0.36, $0.26, $0.61, and $6.67 for the six
+review calls of 29 and 30 November. Read that total with these in mind:
+
+- The running total against the $5 for the eval is $1.66 in one record and "about
+  $1.96" in the next, after 26 cents more. Four cents are not explained.
+- `docs/decisions/0.2.5-tool-search-arm.md` gives $0.30 for its two pilots in one place
+  and $0.115 and $0.053 in its table. Both are inside the day's $2.93.
+- A first pilot on 2026-11-22, of a design that was dropped, has no cost in any record.
+- The OpenRouter key reached its own limit of $10 on 2026-11-22. The record says the
+  eval had used about $0.68 of it and the rest was used before this work began.
+
+**Not in this table:**
+
+- The reviewer's daily check on production from 2026-11-27 on. See the next section.
+- Anything Cloudflare billed: the plan, the sandbox runs, the containers, email.
+- Any spending that no record states.
+
+## What production's own counters say
+
+Read from the production database on 2026-12-19 at about 16:15 UTC. Reads only.
+
+- **Verification's spend** in the 30-day window that began on 2026-12-03: 5,733
+  millionths of a dollar, which is $0.005733. For 2026-12-19 alone: 332 millionths.
+  The audit log has no run on production in December, so all of it is the reviewer's
+  daily check: about $0.0003 a day, about one cent a month. This is the code's own
+  count at the price list's rate, not a bill from OpenAI.
+- **Runs on production:** 59 started in November 2026, 58 of them in project
+  `execward`, and none in December. Each one is a sandbox on Cloudflare. Runs on the
+  test Worker were not counted; the deployed tests made many more there.
+- **Email:** one urgent item has been open in the owner's queue since 2026-11-29 23:06
+  UTC, and the Worker has emailed a reminder about it every hour since. 185 are on
+  record from 2026-12-12 on, whose records still hold their text; the same count of
+  records a day goes back to 2026-11-30, which makes about 470 in all. That is
+  inside the 3,000 emails a month that `docs/decisions/1.6.7-email.md` says the plan
+  includes. It stops when the owner deals with the item in the console.
+
+## What is not known
+
+- **No amount in this repository has been checked against a bill.** Every figure so far
+  is what a script reported or what a record states. The billing pages of OpenAI,
+  OpenRouter and Cloudflare have never been read from a session.
+- Whether Cloudflare billed anything for the sandbox runs or the containers.
+- Which plan and which agreement the Cloudflare account is under.
+- Which service bills aramid's scheduled model review.
