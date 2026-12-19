@@ -428,6 +428,21 @@ describe("sending email (task 1.6.7)", () => {
     await fresh().remind([calm], calm.createdAt + 24 * HOUR);
     expect(sent).toBe(0);
   });
+
+  it("asked for first emails only, writes once about an urgent item and repeats nothing", async () => {
+    const { queue } = setup();
+    const item = await queue.raise({ trigger: "security_exception", project: "acme", runId: "run-1" });
+    const TICK = 5 * 60 * 1000;
+    let sent = 0;
+    const times: number[] = [];
+    for (let now = item.createdAt + 2 * 60 * 1000; now <= item.createdAt + 3 * HOUR + TICK; now += TICK) {
+      const before = sent;
+      await notifier({ mailer: { send: async () => void (sent += 1) }, baseUrl: CONSOLE_URL, tickMs: TICK }).remind([item], now, { firstOnly: true });
+      if (sent > before) times.push(Math.round((now - item.createdAt) / 60000));
+    }
+    // Minutes after it was raised: its first email, and none of the hourly ones.
+    expect(times).toEqual([2]);
+  });
 });
 
 describe("the Worker in front of the console", () => {

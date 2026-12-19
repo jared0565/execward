@@ -59,8 +59,9 @@ export interface Notifier {
   /**
    * Run every few minutes with the open items. Sends again for each item whose
    * trigger asks for reminders and whose last email is old enough. Returns how many were sent.
+   * With `firstOnly`, an item still gets its first email and no reminder is repeated.
    */
-  remind(open: readonly EscalationItem[], now: number): Promise<number>;
+  remind(open: readonly EscalationItem[], now: number, options?: { readonly firstOnly?: boolean }): Promise<number>;
 }
 
 export function notifier(deps: NotifierDeps): Notifier {
@@ -72,7 +73,8 @@ export function notifier(deps: NotifierDeps): Notifier {
       await deps.mailer.send(urgentEmail(deps.baseUrl));
       lastSent.set(item.id, item.createdAt);
     },
-    async remind(open, now) {
+    async remind(open, now, options) {
+      const repeats = options?.firstOnly !== true;
       let sent = 0;
       for (const item of open) {
         const every = ESCALATION_MENU[item.trigger].reminderEveryMs;
@@ -83,11 +85,11 @@ export function notifier(deps: NotifierDeps): Notifier {
         // It used to get none at all on a timer: it is not in the digest either.
         const due =
           deps.tickMs === undefined
-            ? every === null
+            ? every === null || !repeats
               ? !lastSent.has(item.id)
               : now - (lastSent.get(item.id) ?? item.createdAt) >= every
             : // The first run after the item appeared is its first email; after that, once per period.
-              (age >= 0 && age < deps.tickMs) || (every !== null && age >= every && Math.floor(age / every) !== Math.floor((age - deps.tickMs) / every));
+              (age >= 0 && age < deps.tickMs) || (repeats && every !== null && age >= every && Math.floor(age / every) !== Math.floor((age - deps.tickMs) / every));
         if (!due) continue;
         await deps.mailer.send(urgentEmail(deps.baseUrl));
         lastSent.set(item.id, now);

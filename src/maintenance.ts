@@ -13,6 +13,11 @@
  * While the kill switch is set, the jobs that delete are held: an incident's
  * evidence must not age out while it is being looked into (incident runbook,
  * step 3; the owner's decision of 2026-11-27).
+ *
+ * The kill switch also stops what the Worker would otherwise go on doing by
+ * itself: the reviewer model is not asked, which is a paid call, and no
+ * reminder is repeated. A new urgent item still gets its first email, and the
+ * digest still goes (the owner's decision of 2026-12-19).
  */
 import { applyRetention, type AuditStore } from "./audit/log";
 import { trimEscalations, type EscalationItem, type EscalationQueue, type EscalationStore } from "./console/escalations";
@@ -26,8 +31,9 @@ export interface MaintenanceDeps {
   /** With `remove`, closed items past their keeping time are removed in the daily round. */
   readonly escalations: Pick<EscalationStore, "all"> & Partial<Pick<EscalationStore, "remove">>;
   /**
-   * Whether deletion is held: true while the kill switch is set. Not being able to tell
-   * counts as held. Left out, nothing is ever held.
+   * Whether the kill switch is set. While it is, nothing is deleted, the reviewer model is
+   * not asked and no reminder is repeated. Not being able to tell counts as set. Left out,
+   * nothing is ever held.
    */
   readonly held?: () => Promise<boolean>;
   readonly notifier?: Pick<Notifier, "digest" | "remind">;
@@ -55,6 +61,12 @@ export const REPEATABLE_DAILY_JOBS: readonly JobResult["job"][] = ["apply_retent
 
 /** What a held job reports. It counts as done: it is not owed, and runs on the first day the switch is clear. */
 export const HELD_DETAIL = "held: the kill switch is set, so nothing was deleted";
+
+/** What the reminders job adds to its count while the kill switch is set. */
+export const REMINDERS_HELD_DETAIL = "held: the kill switch is set, so no reminder was repeated";
+
+/** What the reviewer's check reports while the kill switch is set. It is not owed: the next day's check runs if the switch is clear. */
+export const REVIEWER_HELD_DETAIL = "held: the kill switch is set, so the reviewer model was not asked";
 
 /** Whether the jobs that delete are held for this round. Asked once, so every job of the round gets the same answer. */
 export async function deletionHeld(deps: Pick<MaintenanceDeps, "held">): Promise<boolean> {
@@ -84,7 +96,13 @@ export async function runMaintenance(deps: MaintenanceDeps, round: MaintenanceRo
 
   if (round === "frequent") {
     await job("expire_escalations", async () => `${(await deps.queue.expire()).length} closed`);
-    if (notifier) await job("send_reminders", async () => `${await notifier.remind(await open(), deps.now())} sent`);
+    if (notifier)
+      await job("send_reminders", async () => {
+        // While the kill switch is set no reminder is repeated. An item still gets its first email.
+        const killed = await deletionHeld(deps);
+        const sent = await notifier.remind(await open(), deps.now(), { firstOnly: killed });
+        return killed ? `${sent} sent; ${REMINDERS_HELD_DETAIL}` : `${sent} sent`;
+      });
     return results;
   }
 
@@ -98,7 +116,8 @@ export async function runMaintenance(deps: MaintenanceDeps, round: MaintenanceRo
   });
   // Before the digest, so that an item it raises is in the same day's email.
   const checkReviewer = deps.checkReviewer;
-  if (checkReviewer) await job("check_reviewer", checkReviewer);
+  // A model call costs money, so the kill switch stops it too. A day with no check says nothing about the model.
+  if (checkReviewer) await job("check_reviewer", held ? async () => REVIEWER_HELD_DETAIL : checkReviewer);
   if (notifier) await job("send_digest", async () => ((await notifier.digest(await open())) ? "sent" : "nothing waiting"));
   const sweep = deps.sweepCounters;
   if (sweep) await deleting("sweep_counters", async () => (await sweep(deps.now()), "swept"));
