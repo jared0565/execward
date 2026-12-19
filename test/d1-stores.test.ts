@@ -530,6 +530,9 @@ describe("the production Worker's timer (tasks 1.4.4, 1.4.5, 1.6.8)", { timeout:
     expect(reply.oldTextRemoved).toBe(false);
     expect(reply.runs[0]?.backup).toMatchObject({ key: "backups/2027-01-15.json" });
     expect(reply.chain).toMatchObject({ ok: true });
+    // Nor is the reviewer model asked: a model call costs money, and the kill switch stops that too.
+    expect(reply.runs[0]?.daily?.find((job) => job.job === "check_reviewer")).toEqual({ job: "check_reviewer", ok: true, detail: "held: the kill switch is set, so the reviewer model was not asked" });
+    expect(reply.kinds).not.toContain("reviewer_check");
   });
 
   it("tries the daily round again at the next firing when the backup failed", async () => {

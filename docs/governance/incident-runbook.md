@@ -54,8 +54,11 @@ Do not issue replacements yet.
 
 1. **Do not delete a project's logs** (`npm run project:erase`) until the incident is
    closed. Keep the kill switch set: while it is set the timer deletes nothing, not log
-   text, not old rows and not old backups (since 2026-11-27). Backups, the reviewer's
-   check and emails carry on. If you clear the kill switch before the evidence is
+   text, not old rows and not old backups (since 2026-11-27). Backups carry on, and so
+   do the daily digest and the first email about a new urgent item. Since 2026-12-19
+   the kill switch also stops two things the Worker would otherwise go on doing by
+   itself: the reviewer's daily check, which is a paid model call, is not run, and no
+   reminder email is repeated. If you clear the kill switch before the evidence is
    exported, the next daily round removes text older than 7 days.
 2. Export the audit log for the affected period and store the copy outside Cloudflare.
 3. Run the chain check on the export. A chain that does not verify is itself a finding.

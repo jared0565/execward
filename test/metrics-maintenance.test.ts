@@ -249,6 +249,58 @@ describe("scheduled housekeeping", () => {
     expect(after.at(-1)).toEqual({ job: "trim_queue", ok: true, detail: "1 closed items removed" });
   });
 
+  it("does not ask the reviewer model while the kill switch is set, and says so", async () => {
+    const { deps } = setup();
+    let asked = 0;
+    const checking = { ...deps, checkReviewer: async () => ((asked += 1), "5 of 5 as expected") };
+    const check = (results: Awaited<ReturnType<typeof runMaintenance>>) => results.find((result) => result.job === "check_reviewer");
+    const held = "held: the kill switch is set, so the reviewer model was not asked";
+    expect(check(await runMaintenance({ ...checking, held: async () => true }, "daily"))).toEqual({ job: "check_reviewer", ok: true, detail: held });
+    // Not knowing whether the switch is set is treated as set: a model call costs money.
+    expect(check(await runMaintenance({ ...checking, held: async () => Promise.reject(new Error("the switches could not be read")) }, "daily"))).toEqual({ job: "check_reviewer", ok: true, detail: held });
+    expect(asked).toBe(0);
+    // With the switch clear, the reviewer is asked.
+    expect(check(await runMaintenance({ ...checking, held: async () => false }, "daily"))).toEqual({ job: "check_reviewer", ok: true, detail: "5 of 5 as expected" });
+    expect(asked).toBe(1);
+  });
+
+  it("repeats no reminder while the kill switch is set, and says so", async () => {
+    const { deps, queue, sent, advance } = setup();
+    await queue.raise({ trigger: "security_exception", project: "work", runId: "run-1" });
+    // The first email went when the item was raised.
+    expect(sent).toHaveLength(1);
+    advance(HOUR);
+    const held = "held: the kill switch is set, so no reminder was repeated";
+    expect(await runMaintenance({ ...deps, held: async () => true }, "frequent")).toEqual([
+      { job: "expire_escalations", ok: true, detail: "0 closed" },
+      { job: "send_reminders", ok: true, detail: `0 sent; ${held}` },
+    ]);
+    // Not knowing whether the switch is set is treated as set.
+    expect((await runMaintenance({ ...deps, held: async () => Promise.reject(new Error("the switches could not be read")) }, "frequent"))[1]).toEqual({ job: "send_reminders", ok: true, detail: `0 sent; ${held}` });
+    expect(sent).toHaveLength(1);
+    // With the switch clear again, the reminder that is due goes.
+    expect((await runMaintenance({ ...deps, held: async () => false }, "frequent"))[1]).toEqual({ job: "send_reminders", ok: true, detail: "1 sent" });
+    expect(sent).toHaveLength(2);
+  });
+
+  it("still sends a new urgent item's first email while the kill switch is set", async () => {
+    const { deps, queue, advance } = setup();
+    const sent: Email[] = [];
+    const TICK = 5 * 60_000;
+    // As on the Worker's timer: the first email comes from the round, not from the moment of raising.
+    const onTimer = notifier({ mailer: { send: async (email) => void sent.push(email) }, baseUrl: "https://console.example.com", tickMs: TICK });
+    const killed = { ...deps, notifier: onTimer, held: async () => true };
+    await queue.raise({ trigger: "security_exception", project: "work", runId: "run-1" });
+    advance(2 * 60_000);
+    expect((await runMaintenance(killed, "frequent"))[1]?.detail).toBe("1 sent; held: the kill switch is set, so no reminder was repeated");
+    // An hour on, when a reminder is due, nothing more is sent.
+    advance(HOUR);
+    expect((await runMaintenance(killed, "frequent"))[1]?.detail).toBe("0 sent; held: the kill switch is set, so no reminder was repeated");
+    expect(sent.map((email) => email.subject)).toEqual([URGENT_SUBJECT]);
+    // The same round with the switch clear does send it: the reminder was due.
+    expect((await runMaintenance({ ...killed, held: async () => false }, "frequent"))[1]?.detail).toBe("1 sent");
+  });
+
   it("runs without a notifier or a sweeper", async () => {
     const { deps } = setup();
     const bare = { audit: deps.audit, queue: deps.queue, escalations: deps.escalations, now: deps.now };
