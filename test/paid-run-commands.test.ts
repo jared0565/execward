@@ -7,8 +7,18 @@
  * lost its guard still cannot reach Cloudflare, or a model, from this test.
  */
 import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { LEDGER_VARIABLE } from "../scripts/model-budget";
 import { APPROVAL_VARIABLE } from "../scripts/paid-run";
+
+// Three of these commands can also call a paid model, and look at the month's budget for
+// model spend before anything else (task G.22). They are given an empty ledger of their
+// own, so that what this test shows does not turn on how much the repository's holds.
+const EMPTY_LEDGER = join(mkdtempSync(join(tmpdir(), "execward-paid-run-ledger-")), "ledger.json");
+writeFileSync(EMPTY_LEDGER, `${JSON.stringify({ about: "for a test", calls: [] })}\n`);
 
 /** This process's environment without any key, token, secret or approval, and without the test runner's own settings. */
 function bareEnvironment(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -18,7 +28,7 @@ function bareEnvironment(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
     environment[name] = value;
   }
   // Nothing listens here, and the secret is made up.
-  return { ...environment, EXECWARD_TEST_URL: "http://127.0.0.1:9", EXECWARD_TEST_SECRET: "made-up-".repeat(5), ...extra };
+  return { ...environment, EXECWARD_TEST_URL: "http://127.0.0.1:9", EXECWARD_TEST_SECRET: "made-up-".repeat(5), [LEDGER_VARIABLE]: EMPTY_LEDGER, ...extra };
 }
 
 interface Ended {

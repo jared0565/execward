@@ -41,6 +41,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import OpenAI from "openai";
 import { REVIEW_PRICES, changedFilesToSend, compareFindings, fileListDifference, hintsFor, sizeCall, type ReviewFinding } from "../src/review/own-review";
+import { checkModelBudget, startModelSpend } from "./model-budget";
 
 const FOLDERS = ["src/executor", "src/static-check", "src/broker"];
 const FILES = ["src/code-tool/run.ts", "src/code-tool/present.ts", "src/code-tool/attempts.ts", "docs/decisions/1.2.2-limits-on-cloudflare.md"];
@@ -192,6 +193,8 @@ async function main(): Promise<void> {
   // A review of a change or of an earlier commit is not one of the numbered reviews: it must not be written over one.
   if ((since !== undefined || at !== undefined) && !dryRun && option("out") === undefined) throw new Error(`Cannot start: with --${since !== undefined ? "since" : "at"}, say where the reply goes: --out <file>`);
   const out = option("out") ?? (writes && process.argv.includes("--recheck") ? "docs/reviews/G.10-writes-recheck.json" : writes ? "docs/reviews/G.10-writes-review.json" : gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
+  // The month's budget for model spend (task G.22), before anything else is asked of this run. A dry run sends nothing.
+  if (!dryRun) checkModelBudget(cap);
   if (!dryRun && !process.env.OPENAI_API_KEY) throw new Error("Cannot start: OPENAI_API_KEY is not set");
 
   const folders = writes ? [...FOLDERS, ...WRITES_FOLDERS] : gate2 ? [...FOLDERS, ...GATE2_FOLDERS] : FOLDERS;
@@ -260,6 +263,8 @@ async function main(): Promise<void> {
   }
   if (dryRun) return;
 
+  // Entered in the ledger at its whole cap before anything is sent, so that a call cut short is still counted.
+  const modelSpend = startModelSpend({ what: `the review of our own code by another model: ${process.argv.slice(2).join(" ")}`, billedBy: "OpenAI", capUsd: cap });
   const response = await new OpenAI().responses.create({ model, instructions, input, max_output_tokens: outputLimit });
   const usage = response.usage;
   const costUsd = ((usage?.input_tokens ?? 0) * price.input + (usage?.output_tokens ?? 0) * price.output) / 1e6;
@@ -273,6 +278,7 @@ async function main(): Promise<void> {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify({ model: response.model, status: response.status, files: paths, inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens, costUsd, review }, null, 2)}\n`);
   console.log(`status ${response.status}; ${usage?.input_tokens} input and ${usage?.output_tokens} output tokens; $${costUsd.toFixed(4)}; written to ${out}`);
+  modelSpend.settle(costUsd, out);
   if (compare !== undefined) printComparison(compare, out);
 }
 

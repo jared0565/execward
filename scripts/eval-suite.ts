@@ -38,6 +38,7 @@ import { finalRuns, type ReportRow } from "../src/eval/report";
 import { runWithFallback } from "../src/eval/routes";
 import { buildGithubTasks } from "../src/eval/tasks/github-tasks";
 import { buildGoldenTasks } from "../src/eval/tasks/golden";
+import { checkModelBudget, startModelSpend } from "./model-budget";
 import { paidRunOrExit } from "./paid-run";
 import {
   BASELINE_TARGET_NAMES,
@@ -106,6 +107,10 @@ async function main(): Promise<number> {
       `${directRoute ? "direct provider APIs" : "OpenRouter first"}, cap $${capUsd}`,
   );
   if (process.argv.includes("--dry-run")) return 0;
+  // The month's budget for model spend (task G.22), before anything else is asked of this run.
+  // A run that carries on an earlier one is checked further down, for what it has left to spend.
+  const resuming = process.argv.includes("--resume") && existsSync(out);
+  if (!resuming) checkModelBudget(capUsd);
   // The scripts of the code and both arms run on the test Worker on Cloudflare, and each
   // makes a sandbox there that Cloudflare bills. Those arms do not start without the
   // project owner's approval for the run (task G.17). About two scripts a run, by the
@@ -121,7 +126,7 @@ async function main(): Promise<number> {
   mkdirSync(dirname(out), { recursive: true });
 
   let spentUsd = 0;
-  if (process.argv.includes("--resume") && existsSync(out)) {
+  if (resuming) {
     // Carry on an interrupted run: keep what the file already holds, count its cost
     // towards the cap, and start only the runs that have no result yet.
     const earlier: ReportRow[] = [];
@@ -150,6 +155,17 @@ async function main(): Promise<number> {
         "The summary below covers this session only; use baseline-report.ts for the whole file.",
     );
   }
+  // Entered in the ledger before the first call, at the most this session can still spend:
+  // the cap, less what a run it carries on has already spent.
+  const spentBefore = spentUsd;
+  const modelSpend =
+    capUsd > spentBefore
+      ? startModelSpend({
+          what: `the eval suite: ${process.argv.slice(2).join(" ")}`,
+          billedBy: directRoute ? "Anthropic and OpenAI, each for its own model" : "OpenRouter; Anthropic or OpenAI where a run falls back to the provider's own API",
+          capUsd: capUsd - spentBefore,
+        })
+      : undefined;
   let skipped = 0;
   const results: { job: Job; record: RunRecord }[] = [];
   const worker = async (): Promise<void> => {
@@ -226,6 +242,7 @@ ${String(input.script)}
     }
   }
   console.log(`spent $${spentUsd.toFixed(4)} of the $${capUsd} cap; results in ${out}`);
+  modelSpend?.settle(spentUsd - spentBefore, out);
   await paidRun?.finish();
   if (skipped > 0) {
     console.log(`STOPPED BY THE CAP: ${skipped} runs were not started.`);
