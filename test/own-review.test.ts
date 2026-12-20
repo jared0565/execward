@@ -89,6 +89,24 @@ describe("the review of our own code, cut to the change (task 4.2.9)", () => {
     expect(() => sizeCall(300_000, astra, 0.9)).toThrow("Cannot start: the cap leaves room for only 2500 output tokens");
   });
 
+  it("matches a finding that names several files with one that names any of them", () => {
+    // The second review on file wrote "a.ts; b.ts" in one field. Seen on 2026-12-20: matched whole, it met nothing.
+    const onFile = [
+      { id: "F1", severity: "high", file: "src/mcp/adapter.ts; src/mcp/production.ts; src/broker/exposure.ts", title: "The model chooses the namespace" },
+      { id: "F2", severity: "medium", file: "src/verify/golden.ts, src/verify/production.ts", title: "One unavailable case" },
+    ];
+    const candidate = [
+      { id: "F1", severity: "high", file: "src/mcp/adapter.ts", title: "The model chooses the project" },
+      { id: "F2", severity: "high", file: "src/code-tool/run.ts", title: "Model-supplied criteria" },
+      { id: "F3", severity: "low", file: "src/verify/production.ts; src/limits.ts", title: "Something in two files" },
+    ];
+    const compared = compareFindings(onFile, candidate);
+    expect(compared.rows.map((row) => row.sameFile)).toEqual([["F1"], ["F3"]]);
+    expect(compared.found).toBe(2);
+    expect(compared.missed).toBe(0);
+    expect(compared.elsewhere).toEqual(["F2"]);
+  });
+
   it("says how the files it would send differ from those an earlier review was sent", () => {
     const earlier = ["src/broker/broker.ts", "src/executor/host.ts", "src/code-tool/run.ts"];
     expect(fileListDifference(earlier, ["src/code-tool/run.ts", "src/broker/broker.ts", "src/executor/host.ts"])).toEqual({ notSent: [], added: [] });

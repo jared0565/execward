@@ -1,0 +1,64 @@
+{
+  "model": "gpt-6-luna",
+  "status": "completed",
+  "files": [
+    "src/executor/cloudflare-workers.d.ts",
+    "src/executor/dynamic-worker.ts",
+    "src/executor/outcome.ts",
+    "src/executor/sandbox-modules.ts",
+    "src/static-check/check.ts",
+    "src/broker/allowlists.ts",
+    "src/broker/broker.ts",
+    "src/broker/exposure.ts",
+    "src/broker/json-schema.ts",
+    "src/broker/policy-store.ts",
+    "src/broker/quotas.ts",
+    "src/code-tool/run.ts",
+    "src/code-tool/present.ts",
+    "src/code-tool/attempts.ts",
+    "docs/decisions/1.2.2-limits-on-cloudflare.md"
+  ],
+  "inputTokens": 29885,
+  "outputTokens": 7917,
+  "costUsd": 0.006947,
+  "review": {
+    "summary": "Found a data-class leak through upstream error messages and a runtime bypass of the intended ban on dynamically evaluating script-controlled text. The latter does not, by itself, demonstrate access to the host or a tool-policy bypass; the Worker’s deployed globals and loader configuration are not fully reviewable from these files.",
+    "findings": [
+      {
+        "id": "F1",
+        "severity": "high",
+        "threat": 14,
+        "file": "src/broker/broker.ts",
+        "where": "brokerHost().callTool(), the catch around deps.upstream",
+        "title": "Upstream errors can leak data without recording its data class",
+        "detail": "The broker forwards up to 500 characters of an upstream exception message to the script. This happens before accept() records a read, so a tool that returns sensitive content in an error leaves reads and dataClass() unchanged. runCodeTool then has no provenance indicating that the script saw sensitive text and may return the caught message to the model without masking it. An upstream error must be treated as potentially containing tool data, not as harmless diagnostic text.",
+        "proof": "Configure an otherwise callable confidential tool whose upstream rejects with an Error containing confidential text, for example `throw new Error(\"confidential record: ...\")`. A script can do `try { await tools.server_tool({}); } catch (e) { return e.message; }`. The broker throws `upstream_error: ...` to the script but records no read. If the run's allowed class is public, runCodeTool sees no higher-class provenance and can return the message as an ordinary completed result.",
+        "fix": "Do not expose upstream exception messages to scripts; return an opaque, bounded error instead. Conservatively record the attempted tool's data class before invoking upstream, or otherwise ensure any error that may contain tool data is subject to the same masking and provenance rules as a successful result.",
+        "confidence": "high"
+      },
+      {
+        "id": "F2",
+        "severity": "medium",
+        "threat": 10,
+        "file": "src/executor/sandbox-modules.ts",
+        "where": "RUNNER_SOURCE: RUNTIME_KEEPS in buildSandboxModules() and stripGlobals()",
+        "title": "Computed constructor access restores script-controlled evaluation",
+        "detail": "The runner deliberately keeps the global Function constructor and also preserves `constructor` on prototype levels. The static check rejects statically recognizable constructor access, but computed property expressions evade that check. A script can therefore generate and execute arbitrary source text inside the sandbox despite the stated ban on Function/eval-style constructs. This is not, on the supplied source alone, a demonstrated host escape or broker bypass, but it defeats the runtime backstop for the blocked-construct control and makes any global-stripping mistake more consequential.",
+        "proof": "This form avoids a statically named `constructor` property: `const k = \"con\" + \"structor\"; const make = ({})[k][k]; return make(\"return globalThis\")();`. The computed access resolves first to Object and then Function; the generated body runs in the isolate's global environment. The static checker does not inspect the generated string.",
+        "fix": "Do not leave a usable Function constructor reachable. Harden the isolate's constructor chains as well as removing the global, or use a runtime boundary that prevents dynamic code generation. Add a test that submits computed-property variants through checkScript() and verifies the runtime cannot evaluate the generated body.",
+        "confidence": "high"
+      }
+    ],
+    "checked_and_sound": [
+      "The tool proxy only forwards syntactically tool-shaped string paths; odd property names such as `then`, `toString`, and `constructor` do not themselves call the broker.",
+      "Tool calls that do reach the broker are checked against policy, tier, data-class cap, definition, schema, allowlists, and quotas before reaching upstream; missing policy records are denied.",
+      "A broker security refusal is retained for the run even if the script catches the thrown error, and the executor closes the bridge when the run ends.",
+      "The result-copy and output-size checks prevent a successful tool result from being handed to the script without JSON validation and size accounting."
+    ],
+    "not_reviewable_from_source": [
+      "The actual Cloudflare Worker Loader deployment configuration and the full set of globals/properties present in the deployed isolate; these determine whether any non-removable global remains reachable after stripGlobals().",
+      "The upstream connector implementations and their error-message behavior, including whether errors can contain response bodies, credentials, or other returned data.",
+      "Production wiring for BrokerDeps, especially whether every production broker supplies maxDataClass, durable quotas, and the intended definition and control dependencies."
+    ]
+  }
+}

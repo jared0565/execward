@@ -1,0 +1,104 @@
+{
+  "model": "gpt-6-luna",
+  "status": "completed",
+  "files": [
+    "src/executor/cloudflare-workers.d.ts",
+    "src/executor/dynamic-worker.ts",
+    "src/executor/outcome.ts",
+    "src/executor/sandbox-modules.ts",
+    "src/static-check/check.ts",
+    "src/broker/allowlists.ts",
+    "src/broker/broker.ts",
+    "src/broker/exposure.ts",
+    "src/broker/json-schema.ts",
+    "src/broker/policy-store.ts",
+    "src/broker/quotas.ts",
+    "src/verify/cross-check.ts",
+    "src/verify/golden.ts",
+    "src/verify/model-access.ts",
+    "src/verify/production.ts",
+    "src/verify/reviewer.ts",
+    "src/mcp/adapter.ts",
+    "src/mcp/production.ts",
+    "src/mcp/switch-notice.ts",
+    "src/code-tool/run.ts",
+    "src/code-tool/present.ts",
+    "src/code-tool/attempts.ts",
+    "docs/decisions/1.2.2-limits-on-cloudflare.md",
+    "docs/reviews/1.9.7-sandbox-review.md"
+  ],
+  "inputTokens": 51578,
+  "outputTokens": 11391,
+  "costUsd": 0.0108533,
+  "review": {
+    "summary": "The main risks are that MCP accepts the project name from the model and uses it to select project-scoped controls, and that model-supplied criteria can determine what counts as a verified result. The earlier search, late-call, error-data, and result-handling fixes are present, though the sandbox still measures output budgets in characters before transfer rather than bytes.",
+    "findings": [
+      {
+        "id": "F1",
+        "severity": "high",
+        "threat": null,
+        "file": "src/mcp/adapter.ts",
+        "where": "mcpAdapter().serve(), run(); src/mcp/production.ts, mcpResponse() and productionAttempts()",
+        "title": "The model chooses the project used for access and attempt controls",
+        "detail": "The MCP request's project field is passed directly to the service, and also selects the stored attempt gate. productionAttempts keys that gate by caller ID and the supplied project. The shown MCP production path does not bind a project to the authenticated caller or otherwise establish that the model is entitled to name it. If project names select project data, policy, or limits, a model can choose another project's name; if names are not restricted to a known set, it can also move failed attempts to fresh project keys. This is a confused-deputy and isolation risk. The service and project-store implementation were not provided, so whether they independently restrict project access is unsettled.",
+        "proof": "Send a code-tool request with project set to a different configured project and a script that calls an otherwise permitted tool. For the retry control, cause a retryable failure under project \"alpha\", then repeat the task under \"beta\"; productionAttempts uses different attempt keys. Repeat with fresh valid project names if unknown projects are accepted.",
+        "fix": "Bind the project to authenticated server-side authorization, not to a model-selected label. Validate project existence and caller membership before invoking the service. If attempts are intended to protect one task across project-label changes, key them by a server-issued task identity; otherwise enforce a caller-wide limit as well.",
+        "confidence": "medium"
+      },
+      {
+        "id": "F2",
+        "severity": "high",
+        "threat": 18,
+        "file": "src/code-tool/run.ts",
+        "where": "runOnce(), criteria assignment and deps.review call",
+        "title": "Model-supplied criteria can make an incorrect result count as passed",
+        "detail": "The script, intent, and acceptance criteria arrive in the same model-controlled input. The code records the criteria as model_supplied, but then treats them as the authoritative standard for the reviewer. The reviewer can only judge whether output meets those criteria; a pass does not establish that the output answers the user's actual request. Consequently, a model influenced by an attacker can choose vacuous criteria and get a wrong result labeled verification passed. The same input can omit criteria entirely, in which case no review is performed and the result is unreviewed rather than verified.",
+        "proof": "Submit a script that returns 999 with criteria such as [\"The output is a JSON value.\"]. That output satisfies the supplied criterion, so the reviewer can return passed even if the user's actual task required a different answer. No trusted user-authored criterion is passed separately to runOnce or reviewer().",
+        "fix": "Obtain acceptance criteria from a trusted, separately authenticated source and bind them to the task. Do not label a result verified against criteria authored by the same model that produced it; otherwise report the narrower claim explicitly, such as “passed model-supplied criteria,” and do not present it as verification of correctness.",
+        "confidence": "high"
+      },
+      {
+        "id": "F3",
+        "severity": "medium",
+        "threat": 11,
+        "file": "src/executor/sandbox-modules.ts",
+        "where": "RUNNER_SOURCE, console.log collection and resultJson truncation",
+        "title": "The sandbox applies byte budgets as character limits before transfer",
+        "detail": "The runner receives maxResultBytes as maxChars and compares it with JavaScript string length. String length is not UTF-8 byte length. Non-ASCII results and logs can therefore exceed the configured byte budget substantially before being sent to the host. The host-side cap in outcome.ts still limits what is ultimately returned, so this does not by itself bypass the output limit, but it leaves the earlier review's transfer and host-work concern only partially fixed.",
+        "proof": "Return a string made of a repeated three-byte UTF-8 character, or log one, with a character count near the supplied budget. The runner's length check accepts up to roughly three times the budget in UTF-8 bytes; the host only applies its byte cap after receiving it.",
+        "fix": "Enforce the budget using UTF-8 byte length in the runner, including for logs, and truncate on a character boundary before constructing or transferring the oversized report. Keep the host-side byte cap as defense in depth.",
+        "confidence": "high"
+      },
+      {
+        "id": "F4",
+        "severity": "medium",
+        "threat": 11,
+        "file": "src/verify/model-access.ts",
+        "where": "verificationAccess().call(), usage validation and replacement of the reserved amount",
+        "title": "Provider-reported usage can push verification spend beyond its cap",
+        "detail": "The reservation is computed using the request body size and maxOutputTokens, but the reply only has to report nonnegative safe-integer usage counts. The code then adjusts the budget by usdMicros - most without checking that reported input or output usage fits the amount reserved. An oversized usage report can therefore make the shared daily or monthly counter exceed its configured cap and consume budget reserved for later calls. This depends on an anomalous or untrusted provider response, rather than on script control.",
+        "proof": "Have the verification endpoint return a completed response with valid text but usage.output_tokens greater than request.maxOutputTokens. The reply passes isCount(), and the subsequent quota adjustment adds the excess cost after the request has already been sent.",
+        "fix": "Validate usage against enforceable request bounds before reducing or adjusting the reservation. Treat out-of-range usage as a failed verification and retain the full reservation; do not let a response adjustment make a previously admitted call exceed the cap.",
+        "confidence": "medium"
+      }
+    ],
+    "checked_and_sound": [
+      "The prior review's late-call fix is present: dynamicWorkerExecutor closes the bridge and host in finally, and brokerHost checks guard immediately before the upstream call and before accepting its result.",
+      "The prior review's upstream-error data accounting fix is present: sensitive tool error text is withheld, while nonsensitive error text is recorded as a read with the tool's data class.",
+      "The prior review's schema-branch fix is present: json-schema.ts collects URL and path values from every passing anyOf branch.",
+      "The prior review's global-hiding fix is present: the runner does not call the script if globalsLeft is nonempty, and interpretReport treats missing or nonempty globalsLeft as a sandbox fault.",
+      "The prior review's search limits are present at the host boundary: HostBridge bounds query and name lengths, while broker search also bounds query words.",
+      "Tool calls remain default-deny at the broker: policy lookup, caller rule, tier, data-class cap, definition, schema, allowlists, switches, and quotas are checked before upstream use.",
+      "The result and reviewer material use inertJson to escape angle brackets and ampersands, so text cannot forge their marked-block delimiters. The reviewer also accepts only a tightly shaped JSON verdict.",
+      "Reviewer failures and unreadable verdicts do not produce a pass; the run path leaves the result unreviewed. The daily check's failed-day state is shared through the quota store, and reviewerIsOff fails closed when that state cannot be read."
+    ],
+    "not_reviewable_from_source": [
+      "The service and project-store implementation were not included, so it is not possible to confirm whether they reject unknown projects or bind projects to callers independently of the MCP adapter.",
+      "The D1 quota-store implementation and its atomicity guarantees were not included; concurrent budget and attempt-counter behavior cannot be fully assessed.",
+      "The audit store's redaction, access controls, and retention were not included. The prior review's secret-redaction fix therefore cannot be verified here.",
+      "Cloudflare's isolate guarantees, Worker Loader behavior, deployed resource limits, and the outbound-fetch implementation cannot be established from these files.",
+      "The production scheduler and wiring that invoke runGoldenCheck were not included, so the operational cadence and failure handling of the daily reviewer check cannot be verified.",
+      "The source does not demonstrate a sandbox escape to host capabilities. The runner retains Function and prototype constructor properties, so the static check's prohibition on code generation can be bypassed with computed property names; however, the shown code does not establish that this yields a capability other than the broker, given the stripped globals, empty environment, and disabled network."
+    ]
+  }
+}
