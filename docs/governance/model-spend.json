@@ -1,0 +1,14 @@
+{
+  "about": "The ledger of paid model calls made while developing ExecWard: reviews of our own code by another model, evaluations and measurements (task G.22). The project owner's budget for them is $5 a month, by UTC month, set on 2026-12-20. Every script that can make a paid model call reads this file before it starts and refuses a run whose cap could take the month past the budget (scripts/model-budget.ts). A run is entered at its whole cap before it sends anything, with `settled` false; when it reports, what it spent takes the cap's place and `settled` becomes true. An entry left with `settled` false is a run that did not report: it counts at its whole cap until a person enters what it spent, from the run's own output. Amounts are a script's own count from the tokens the provider reported, not the provider's bill. The reviewer on production is not counted here; it keeps its own caps in code. The ledger starts with December 2026; earlier spending is in docs/governance/spend-log.md.",
+  "calls": [
+    {
+      "at": "2026-12-20T02:55:00Z",
+      "what": "the measurement for task 4.2.9: two calls to the small model gpt-6-luna, each reviewing the code as one of the first two reviews saw it ($0.006947 and $0.010853). Entered by hand on 2026-12-20, from the spend log's row of 02:55 to 02:57 UTC: the run was made before this ledger existed",
+      "billedBy": "OpenAI",
+      "capUsd": 0.1,
+      "usd": 0.0178,
+      "settled": true,
+      "evidence": "docs/governance/spend-log.md, the row of 2026-12-20, 02:55 to 02:57 UTC; docs/reviews/4.2.9-small-model-on-1.9.7.json; docs/reviews/4.2.9-small-model-on-2.3.3.json"
+    }
+  ]
+}

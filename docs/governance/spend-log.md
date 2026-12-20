@@ -29,6 +29,36 @@ What that means here:
 5. **An amount says who reported it.** A script's own figure, a provider's bill and an
    estimate are different things and are never written as if they were the same.
 
+## Model spend while developing: the budget, and when to spend it
+
+The project owner set these on 2026-12-20, each by option question (task G.22). They add
+to the rule above and take nothing from it: every paid run is still asked first, with
+Bypass as one option, and gets a row below.
+
+- **The budget: $5 a month**, by UTC month, for reviews of our own code by another model,
+  evaluations and measurements. The owner chose "$5 a month, in a ledger (Recommended)".
+  The ledger is `docs/governance/model-spend.json`. Each of the four scripts that can make
+  a paid model call reads it before it starts, and refuses a run whose cap could take the
+  month past the budget (`scripts/model-budget.ts`). The reviewer on production is not
+  counted: it keeps its own caps in code, $1 a day and $10 a month.
+- **When our own code is reviewed by another model.** The owner chose "Boundary changes
+  only, small first (Recommended)". A review is proposed only when a change touches the
+  security boundary: the sandbox, the policy broker, writes, verification. It is sent the
+  change, not every file. The small model goes first. The large model is proposed only
+  where a gate already requires a review (before a write tool may write, at a phase's
+  exit), or when the small pass finds something worth chasing.
+- **When the paid evaluations are run again.** The owner chose "On a change, small set
+  first (Recommended)". An evaluation is proposed only when the tool's description or its
+  behaviour changes. The nine known-answer tasks run first. The whole suite is proposed
+  only if the small set shows a drop, or before a new model or provider becomes a default
+  (task G.5). The owner was told the risk: a drop the small set does not catch can go
+  unseen until the next run of the whole suite.
+
+A paid model run leaves two records: its entry in the ledger, which the script writes, and
+its row below, which a person writes. Both go in the same pull request. An entry in the
+ledger with `settled` false is a run that did not report what it spent: it counts at its
+whole cap until a person enters the amount, from the run's own output.
+
 ## How a row is written
 
 | Field | What goes in it |
@@ -48,6 +78,8 @@ never edited to change what happened; a correction is a new row that names the o
 
 | When | What | Billed by | Asked and answered | Cap | Amount | Evidence |
 |---|---|---|---|---|---|---|
+| 2026-12-20, asked about 12:45 UTC, answered about 22:35 UTC | **Who bills aramid's own model review, nothing run.** aramid reviews this repository's commits with a model by itself, on a timer. Its own `status` states the services it goes through: Ollama Cloud first, then the Codex and the Claude command-line tools, and metered spend through OpenRouter of $0.00 of a $5.00 cap for December. It does not state how the first three bill | By the owner's report, nobody by use: see the answer | Asked by option question, with no recommendation given, how those three bill: "All flat plans", "Some is billed by use", "Not sure" or "Record the facts only". The owner chose "All flat plans": subscriptions the owner pays whatever aramid does | None of this repository's. aramid keeps its own cap of $5.00 a month on OpenRouter | $0. Nothing was run, no review was triggered, and nothing was sent to aramid. The owner's answer is reported by the owner and was not seen by any session | "What can bill, and how each is started", the paragraph on aramid's model review; `python -P -m aramid status` and `python -P -m aramid doctor`, read 2026-12-20 |
+| 2026-12-20, 12:05 to 12:40 UTC | **A monthly budget for model spend and two rules set, nothing run.** Three questions, each by option question, one at a time, about paid model calls made while developing: reviews of our own code by another model, evaluations and measurements | OpenAI, OpenRouter and Anthropic, by the route a script takes | Whether such spend gets a monthly budget, saying that the records come to about $12.51 in nine days of November and $0.02 so far in December: "$5 a month, in a ledger (Recommended)", "$10 a month, in a ledger", "$2 a month, in a ledger" or "No monthly budget". The owner chose "$5 a month, in a ledger (Recommended)". When our own code is reviewed by another model: "Boundary changes only, small first (Recommended)", "Large model on every boundary change", "Only where a gate requires it" or "No written rule". The owner chose "Boundary changes only, small first (Recommended)". When the paid evaluations are run again: "On a change, small set first (Recommended)", "Full suite on every such change", "Only before a new default model" or "No written rule". The owner chose "On a change, small set first (Recommended)" | $5 a month, kept by the four scripts that can make a paid model call. Past it, they refuse to start | $0. Nothing was run. The ledger opens with December's one paid run, $0.0178, entered by hand from the row of 02:55 to 02:57 UTC below | Task G.22; `docs/decisions/G.22-model-budget.md`; `docs/governance/model-spend.json`; `scripts/model-budget.ts`; `test/model-budget.test.ts`, which starts each of the four with the month's budget spent |
 | 2026-12-20, about 11:50 UTC | **A run on Cloudflare put off, nothing run.** Task G.21 changed the sandbox's code (`src/executor/dynamic-worker.ts`: the executor lets go of a sandbox's call when a run ends), so a run of the sandbox part of the tests on the test Worker came due: about 65 sandboxes | Cloudflare | Asked by option question before merging, saying the run is expected to cost $0 inside the plan's 1,000 sandboxes a cycle and at most about $0.13 beyond, that everything passes locally, and that production runs no scripts while the kill switch is set: "Defer (Recommended)", "Run", "Bypass" or "Hold". The owner chose "Defer (Recommended)". The owner was told that the test GitHub token is due to expire about 2026-12-25, so a run after that needs a new token first | None | $0. Not run. The run is owed, and is to be made as one run with the run owed since the row of about 02:30 UTC below; to be asked again before the kill switch is cleared. Isolation and limits are not proven on Cloudflare for this change | Task G.21; `docs/decisions/G.21-release-sandbox.md`; `docs/governance/cloudflare-proofs.json`, under `owed`; `npm run cloudflare:due` |
 | 2026-12-20, 08:35 to 09:15 UTC | **The rule for when a run on Cloudflare is due, nothing run.** Five questions, each by option question, one at a time | Cloudflare | What happens to another session's pull request 179, which proposed a rule: "Merge it, then amend (Recommended)". Which answers a question about a due run offers: "Run, Bypass, Defer, Hold (Recommended)"; this also confirmed that Bypass means skip, carry on, spend nothing, nothing owed. Where a run is required with no Bypass or Defer: "Phase exit, client data, tag (Recommended)". How much a due run is: "Sandbox part, whole at fixed points (Recommended)". Which changes make a run due: "Wider list and a 30-day check (Recommended)". The other options offered are in the record of task G.18 | None | $0. Nothing was run. As of this row a run is due and one is owed: the owner deferred it on 2026-12-20 ("Wait for the kill switch (Recommended)") | Task G.18; `docs/decisions/G.18-cloudflare-run-rule.md`; `docs/governance/cloudflare-proofs.json`; `npm run cloudflare:due` |
 | 2026-12-20, 08:47 UTC | **GitHub's means to start a paid run removed.** The repository secrets `EXECWARD_TEST_URL` and `EXECWARD_TEST_SECRET` were deleted on GitHub, after the workflow that used them was removed by the pull request of task G.17 | Cloudflare | The owner's choice of about 07:55 UTC, in the row below: "Remove them (Recommended)" | None | $0. Nothing was run | The list of repository secrets read empty afterwards. The owner's own copies, on their machine, were not touched |
@@ -131,17 +163,35 @@ pull request that started this log.
 | The deployed tests (`npm run test:deployed`): the sandbox cases on the test Worker, 16 of which start containers | Cloudflare | By hand, and from the owner's machine only: the command, its smaller form `npm run test:deployed:sandbox` (task G.18), or the check chain in its `deployed` mode. Until 2026-12-20 also by the start button of a GitHub workflow, which task G.17 removed | Yes, from 2026-12-19. From task G.17 the command itself refuses to start without the owner's approval, dated that day, and refuses a test Worker that has no cap | Here. The command prints the approval as it was given and how many sandboxes the run made. Until 2026-12-20 GitHub kept each run with the approval that was typed in |
 | Four more commands that call the same test Worker and so make sandboxes on Cloudflare: `npm run measure:latency`, `npm run adversarial:real`, `scripts/app-real-run.ts`, and `scripts/eval-suite.ts` with its code or both arm. Until 2026-12-20 this table named none of them as billing Cloudflare; the last two were found that day | Cloudflare | By hand | Yes. From task G.17 each refuses to start as the deployed tests do | Here |
 | Each sandbox run on Cloudflare: a run on production, a live check after a deploy, each deployed test case that runs a script | Cloudflare. The plan includes 1,000 new Dynamic Workers a month; beyond that each is $0.002, and every run counts as one. Until 2026-12-20 this row called that an unconfirmed assumption. Cloudflare's pricing page now says it in so many words for `load()`, which is how ExecWard makes a sandbox, and the invoice of 2026-12-19 bears it out | By use of the service; by a live check; by the deployed tests and the two commands above | **Not settled.** A live check after a deploy has not been asked for one by one. To be put to the owner | The audit log on production records each run's start and end. From task G.16 the test Worker counts the sandboxes it makes, by the day, and gives the count at `/sandbox-count`; in force on Cloudflare since 2026-12-20, 08:27 UTC |
-| Review of the code by another model family (`scripts/sandbox-review.ts`) | OpenAI | By hand, with a cap given on the command line | Yes | Here, and the review's own record under `docs/reviews/` |
+| Review of the code by another model family (`scripts/sandbox-review.ts`) | OpenAI | By hand, with a cap given on the command line | Yes. From task G.22 the script also refuses a run whose cap could take the month past the $5 budget for model spend | Here, the review's own record under `docs/reviews/`, and from task G.22 the ledger `docs/governance/model-spend.json` |
 | The reviewer's daily check on production (`src/worker/scheduled.ts`, once a day on the timer) | OpenAI | **By itself**, except while the kill switch is set (from 2026-12-19) | Yes, once: on 2026-12-19 the owner chose to keep it, with its cost entered here window by window. Code holds all verification to $1 a day and $10 a month (`VERIFICATION_BUDGET` in `src/limits.ts`) | The audit log on production, and a line `execward_verification` in the platform's log for each call |
 | The reviewer on a run (`src/verify/production.ts`) | OpenAI | By use: a run that is reviewed | Under the same budget; not asked run by run | The same two places |
-| The eval scripts (`scripts/eval-suite.ts`, `scripts/eval-one.ts`) and `scripts/app-real-run.ts` | OpenRouter, OpenAI or Anthropic, by the route chosen. Two of them bill Cloudflare as well: see the row of four commands above | By hand | Yes | Here, and the record of the task they were run for |
+| The eval scripts (`scripts/eval-suite.ts`, `scripts/eval-one.ts`) and `scripts/app-real-run.ts` | OpenRouter, OpenAI or Anthropic, by the route chosen. Two of them bill Cloudflare as well: see the row of four commands above | By hand | Yes. From task G.22 each also refuses a run whose cap could take the month past the $5 budget for model spend. `scripts/eval-one.ts` has no cap of its own: it is counted at $0.05 until it reports | Here, the record of the task they were run for, and from task G.22 the ledger `docs/governance/model-spend.json` |
 | Email from the Worker: an urgent item's first email, its reminders while it stays open, and the daily digest | Cloudflare. `docs/decisions/1.6.7-email.md` says the plan includes 3,000 a month, then $0.35 for each 1,000 | **By itself**. While the kill switch is set no reminder is repeated (from 2026-12-19) | Yes, once: on 2026-12-20 the owner chose a reminder every hour for a day, then once a day. An item left open for thirty days sends 54. Until then it was 24 a day with no end | The audit log on production, as the count each round sent |
 | The production Worker itself: its plan, requests, the five-minute timer, the database, the daily backup | Cloudflare | It is always on | It is the cost of running the service. The plan and the agreement are not confirmed | Cloudflare's bill |
 | GitHub's own workflows: tests, code scanning, the advisory check (daily since 2026-12-20, on the owner's choice; weekly before) | GitHub. It states that standard runners are free for a public repository, which this one is; not checked against a bill | By themselves | No money is expected | GitHub's run list |
 
 Not covered by this log: the cost of the Claude Code sessions that do the work, which is
-the owner's own plan with Anthropic; and aramid's scheduled model review, which runs
-outside this repository, so which service bills it cannot be seen from here.
+the owner's own plan with Anthropic; and aramid's scheduled model review.
+
+**aramid's model review, as of 2026-12-20.** aramid reviews this repository's commits
+with a model by itself, on a timer, outside this repository's code. Until 2026-12-20 this
+log said that which service bills it "cannot be seen from here". Two things are known now,
+and they are of different kinds:
+
+- *Read by a session from aramid's own `status` and `doctor`, 2026-12-20:* the review
+  tries Ollama Cloud first (a key is set), then the Codex command-line tool, then the
+  Claude command-line tool, both signed in on the owner's machine. aramid keeps its own
+  count of metered spend through OpenRouter: $0.00 of a $5.00 cap for December. This
+  repository's `aramid.toml` sets none of it.
+- *Reported by the project owner, not seen by any session:* asked by option question on
+  2026-12-20 how those three bill, with no recommendation given ("All flat plans", "Some
+  is billed by use", "Not sure" or "Record the facts only"), the owner chose "All flat
+  plans". They are subscriptions the owner pays whatever aramid does, so the review adds
+  no bill by use.
+
+So aramid's review is outside the $5 a month above, and gets no rows here. If aramid's
+`status` ever shows metered spend above $0.00, that is a money event and gets a row.
 
 ## Earlier spending, as the repository's records state it
 

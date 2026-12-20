@@ -31,10 +31,16 @@ import { openAIProvider } from "../src/eval/providers/openai";
 import { openRouterProvider } from "../src/eval/providers/openrouter";
 import type { ModelProvider } from "../src/eval/types";
 import type { CodeToolService } from "../src/service";
+import { checkModelBudgetOrExit, startModelSpend } from "./model-budget";
 import { paidRunOrExit } from "./paid-run";
 
 /** The most turns a model gets on one task. Each turn can run one script. */
 const MAX_TURNS = 8;
+const capFlag = process.argv.indexOf("--cap");
+const CAP_USD = capFlag === -1 ? 1 : Number(process.argv[capFlag + 1]);
+if (!(CAP_USD > 0 && CAP_USD <= 1)) throw new Error("the cap must be above 0 and at most 1 dollar");
+// The month's budget for model spend (task G.22), before anything else is asked of this run.
+checkModelBudgetOrExit(CAP_USD);
 // Two models, three tasks, and at most one sandbox a turn.
 const paidRun = await paidRunOrExit({ what: "The test app with real models", planned: 2 * 3 * MAX_TURNS });
 
@@ -56,9 +62,6 @@ for (const key of DIRECT ? ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] : ["OPENROUTE
 }
 const URL_BASE = setting("EXECWARD_TEST_URL", "test-worker-url");
 const SECRET = setting("EXECWARD_TEST_SECRET", "test-worker-secret");
-const capFlag = process.argv.indexOf("--cap");
-const CAP_USD = capFlag === -1 ? 1 : Number(process.argv[capFlag + 1]);
-if (!(CAP_USD > 0 && CAP_USD <= 1)) throw new Error("the cap must be above 0 and at most 1 dollar");
 
 const REPO = process.env.EXECWARD_TEST_REPO ?? "jared0565/execward";
 
@@ -129,6 +132,12 @@ const remoteCodeTool: CodeToolService = async (rawInput, caller) => {
   return output;
 };
 
+// Entered in the ledger at its whole cap before the first model turn, so that a run cut short is still counted.
+const modelSpend = startModelSpend({
+  what: `the test app with real models${DIRECT ? ", each provider's own API" : ""}, cap $${CAP_USD}`,
+  billedBy: DIRECT ? "Anthropic and OpenAI, each for its own model" : "OpenRouter",
+  capUsd: CAP_USD,
+});
 let failed = false;
 for (const model of MODELS) {
   for (const task of TASKS) {
@@ -169,5 +178,6 @@ for (const model of MODELS) {
   }
 }
 console.log(JSON.stringify({ totalCostUsd: Number(spentUsd.toFixed(6)), capUsd: CAP_USD }));
+modelSpend.settle(spentUsd);
 await paidRun.finish();
 process.exit(failed ? 2 : 0);

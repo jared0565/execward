@@ -14,8 +14,18 @@ import { assertKeysPresent } from "../src/eval/preflight";
 import { runWithFallback } from "../src/eval/routes";
 import { buildGithubTasks } from "../src/eval/tasks/github-tasks";
 import { baselineTargets, costUsd, estimatedCostUsd, REQUIRED_KEYS } from "../src/eval/targets";
+import { checkModelBudget, startModelSpend } from "./model-budget";
+
+/**
+ * What a trial is counted at in the ledger of model spend until it reports (task G.22).
+ * It cost about $0.0005 on 2026-11-22, with every route. The trial does not stop itself
+ * at this figure: it is one task on two models, and it reports what it spent.
+ */
+const COUNTED_AT_USD = 0.05;
 
 async function main(): Promise<number> {
+  // The month's budget for model spend, before anything else is asked of this run.
+  checkModelBudget(COUNTED_AT_USD);
   assertKeysPresent(process.env, REQUIRED_KEYS);
   const world = buildWorld();
   const backend = githubFixtureBackend(world);
@@ -24,6 +34,11 @@ async function main(): Promise<number> {
   const eachRoute = process.argv.includes("--each-route");
   let failed = false;
   let spendUsd = 0;
+  const modelSpend = startModelSpend({
+    what: `the one-task trial of the eval${eachRoute ? ", every route" : ""}`,
+    billedBy: eachRoute ? "OpenRouter, Anthropic and OpenAI" : "OpenRouter; Anthropic or OpenAI where a run falls back to the provider's own API",
+    capUsd: COUNTED_AT_USD,
+  });
 
   for (const target of baselineTargets()) {
     const routeSets = eachRoute ? target.routes.map((route) => [route]) : [target.routes];
@@ -43,6 +58,7 @@ async function main(): Promise<number> {
     }
   }
   console.log(`total spend, reported where available and estimated otherwise: $${spendUsd.toFixed(5)}`);
+  modelSpend.settle(spendUsd);
   return failed ? 1 : 0;
 }
 
