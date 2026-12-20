@@ -1,5 +1,5 @@
 /**
- * The weekly advisory check (task 1.1.4).
+ * The daily advisory check (task 1.1.4).
  *
  *   npm audit --json > audit.json
  *   npx tsx scripts/advisory-check.ts audit.json

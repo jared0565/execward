@@ -97,7 +97,7 @@ describe("the 72-hour window", () => {
     const report = renderAdvisoryReport(parseNpmAudit(audit()), FOUND);
     expect(report).toContain("2 known: 1 critical, 1 moderate.");
     expect(report).toMatch(/\| critical \| left-pad \|.*\| yes \| 2026-11-26 06:17 UTC \|/);
-    expect(report).toMatch(/\| moderate \| slowlib \|.*\| no \| Next weekly check \|/);
+    expect(report).toMatch(/\| moderate \| slowlib \|.*\| no \| Next daily check \|/);
   });
 
   it("says so plainly when there is nothing", () => {
@@ -109,7 +109,7 @@ describe("the 72-hour window", () => {
     if (!critical) throw new Error("expected a critical advisory");
     expect(issueTitle(critical)).toBe("Critical advisory in left-pad: GHSA-aaaa-bbbb-cccc");
     const body = issueBody(critical, FOUND);
-    expect(body).toContain("Found by the weekly check: 2026-11-23 06:17 UTC");
+    expect(body).toContain("Found by the daily check: 2026-11-23 06:17 UTC");
     expect(body).toContain("Patch by: 2026-11-26 06:17 UTC");
   });
 });
@@ -117,8 +117,9 @@ describe("the 72-hour window", () => {
 describe("the workflow (task 1.1.4)", () => {
   const workflow = readFileSync(".github/workflows/advisories.yml", "utf8");
 
-  it("runs weekly and on demand", () => {
-    expect(workflow).toMatch(/schedule:\s*\n\s*- cron: "\d+ \d+ \* \* [0-6]"/);
+  it("runs every day and on demand", () => {
+    // Every day of the month, every month, every day of the week: the project owner's choice of 2026-12-20.
+    expect(workflow).toMatch(/schedule:\s*\n\s*- cron: "\d+ \d+ \* \* \*"/);
     expect(workflow).toContain("workflow_dispatch:");
   });
 
