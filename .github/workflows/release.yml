@@ -16,6 +16,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The same tests as CI, so the same outer bound (task G.19).
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -64,6 +66,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       # Needed to create the GitHub release and attach the SBOM. Nothing else is granted.
       contents: write

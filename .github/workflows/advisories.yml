@@ -21,6 +21,8 @@ permissions:
 jobs:
   advisories:
     runs-on: ubuntu-latest
+    # The slowest of the last twelve runs took 41 seconds (task G.19).
+    timeout-minutes: 15
     permissions:
       contents: read
       # To open an issue for a critical advisory. Nothing else is granted.

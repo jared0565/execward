@@ -19,6 +19,8 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-latest
+    # The slowest of the last twelve runs took 101 seconds (task G.19).
+    timeout-minutes: 15
     permissions:
       contents: read
       # To file what it finds under the repository's Security tab. Nothing else is granted.

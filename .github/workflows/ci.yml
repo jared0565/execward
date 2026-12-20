@@ -11,6 +11,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Without a limit GitHub lets a job run for six hours. A script that loops in the local
+    # Workers runtime does not end by itself; this is the outer bound (task G.19). The
+    # slowest of the last twelve runs took 74 seconds. A test fails if a job has no limit.
+    timeout-minutes: 15
     steps:
       # Actions are pinned to a commit, not a tag: a tag can be moved to other code (FR-23).
       # The supply-chain check below fails if one is not. Update the hash and the comment together.
