@@ -48,6 +48,7 @@ never edited to change what happened; a correction is a new row that names the o
 
 | When | What | Billed by | Asked and answered | Cap | Amount | Evidence |
 |---|---|---|---|---|---|---|
+| Asked 2026-12-19, about 17:00 UTC; answered about 00:00 UTC on 2026-12-20 | The reviewer's daily check on production, when the kill switch is clear: whether it should go on running by itself | OpenAI | Asked by option question: "Keep it, logged monthly (Recommended)", "Keep it, lower the cap" or "Bypass". The owner chose "Keep it, logged monthly (Recommended)" | The code's own cap on all verification: $1 a day and $10 a month | About $0.01 a month expected. Entered by counter window in "The reviewer's daily check, window by window" below | That section; `docs/decisions/2.2.4-reviewer-daily-check.md` |
 | 2026-12-19, about 17:00 UTC | Whether the kill switch, which the owner had set that day at 14:30 UTC, should also stop the two things the Worker went on doing by itself: the reviewer's daily check, which calls a model, and the hourly reminder email | OpenAI for the check; Cloudflare for email | Asked by option question: "Yes, stop both (Recommended)", "Stop the model call only" or "Leave as is". The owner chose "Yes, stop both (Recommended)" | None | $0. Nothing was run. From then on the check spends nothing while the kill switch is set | The pull request that made the change: `src/maintenance.ts`, `src/console/notify.ts` |
 | 2026-12-19, about 16:25 UTC | A live check on production after the deploy of the dependency patch (pull request 173): one run through the sandbox | Cloudflare | Not asked, so not run | None | $0. Nothing was run | The deploy's own check passed (`npm run check:deployed`), which only reads settings from Cloudflare |
 | 2026-12-19, about 15:30 and 15:40 UTC | Whether GitHub may go on starting the sandbox tests on Cloudflare by itself, twice for each pull request | Cloudflare | Asked twice by option question. The owner chose none of the options and gave the rule of 2026-12-19 instead. Result: the workflow now starts only by hand, and each start must carry the owner's approval in words | None | $0. Nothing was run | The pull request that started this log; `.github/workflows/deployed.yml` |
@@ -81,7 +82,7 @@ pull request that started this log.
 | The deployed tests (`npm run test:deployed`): the sandbox cases on the test Worker, 16 of which start containers | Cloudflare | By hand: the check chain in its `deployed` mode, or the start button of the GitHub workflow | Yes, from 2026-12-19 | Here. GitHub keeps each run with the approval that was typed in |
 | Each sandbox run on Cloudflare: a run on production, a live check after a deploy, each deployed test case that runs a script | Cloudflare. The plan includes 1,000 new Dynamic Workers a month; beyond that each is $0.002, if every run counts as one. See `docs/research/0.1.2-dynamic-workers.md`: that is an assumption and is not confirmed | By use of the service; by a live check; by the deployed tests | **Not settled.** A live check after a deploy has not been asked for one by one. To be put to the owner | The audit log on production records each run's start and end |
 | Review of the code by another model family (`scripts/sandbox-review.ts`) | OpenAI | By hand, with a cap given on the command line | Yes | Here, and the review's own record under `docs/reviews/` |
-| The reviewer's daily check on production (`src/worker/scheduled.ts`, once a day on the timer) | OpenAI | **By itself**, except while the kill switch is set (from 2026-12-19) | **No.** Code holds all verification to $1 a day and $10 a month (`VERIFICATION_BUDGET` in `src/limits.ts`). Whether it should run at all when the kill switch is clear is still to be put to the owner | The audit log on production, and a line `execward_verification` in the platform's log for each call |
+| The reviewer's daily check on production (`src/worker/scheduled.ts`, once a day on the timer) | OpenAI | **By itself**, except while the kill switch is set (from 2026-12-19) | Yes, once: on 2026-12-19 the owner chose to keep it, with its cost entered here window by window. Code holds all verification to $1 a day and $10 a month (`VERIFICATION_BUDGET` in `src/limits.ts`) | The audit log on production, and a line `execward_verification` in the platform's log for each call |
 | The reviewer on a run (`src/verify/production.ts`) | OpenAI | By use: a run that is reviewed | Under the same budget; not asked run by run | The same two places |
 | The eval scripts (`scripts/eval-suite.ts`, `scripts/eval-one.ts`) and `scripts/app-real-run.ts` | OpenRouter, OpenAI or Anthropic, by the route chosen | By hand | Yes | Here, and the record of the task they were run for |
 | Email from the Worker: an urgent item's first email, a reminder every hour while it stays open, and the daily digest | Cloudflare. `docs/decisions/1.6.7-email.md` says the plan includes 3,000 a month, then $0.35 for each 1,000 | **By itself**. While the kill switch is set no reminder is repeated (from 2026-12-19) | No. An urgent item left open sends about 24 a day | The audit log on production, as the count each round sent |
@@ -153,6 +154,29 @@ Read from the production database on 2026-12-19 at about 16:15 UTC. Reads only.
   records a day goes back to 2026-11-30, which makes about 470 in all. That is
   inside the 3,000 emails a month that `docs/decisions/1.6.7-email.md` says the plan
   includes. It stops when the owner deals with the item in the console.
+
+## The reviewer's daily check, window by window
+
+The project owner chose on 2026-12-19 to keep the daily check and to have its cost
+logged each month. The code counts verification's spend in windows of 30 days, not in
+calendar months, so the entries follow the windows.
+
+| Window | Read on | Verification's spend, by production's counter | What it was |
+|---|---|---|---|
+| 2026-12-03 to 2027-01-01 | 2026-12-20, 00:02 UTC. The window is not over | $0.005733 so far | Seventeen daily checks, from 2026-12-03 to 2026-12-19, and no reviewed run. Nothing since: the kill switch has been set since 2026-12-19 14:30 UTC, and from the deploy of that evening the check does not run while it is set |
+| Before 2026-12-03 | Not read. The counter for a window is removed after it ends | Not known. The one day measured, 2026-11-26, was $0.000308 | By its record the check first ran on 2026-11-26. The audit log has one for each day from 2026-12-01 to 2026-12-19 |
+
+How it is read: on production, `select id, total from quota_counters where id like
+'verification-spend%'`. The total is in millionths of a dollar, and the last number of
+the id is the window's (693 is the window that began on 2026-12-03). **Read each window
+before it ends**, since its counter is removed afterwards: the next reading is due by
+2027-01-01. It is the code's count at the price list's rate, not a bill from OpenAI.
+
+**Seen on production after the change of 2026-12-19** (read 2026-12-20, 00:02 UTC, with
+the kill switch still set): the last reminder email on record went at 2026-12-19 16:10
+UTC; the daily round of 2026-12-20 00:00 UTC records the reviewer's check as held and
+no reminder repeated; no check was recorded for that day; and the window's counter
+still read 5,733 millionths.
 
 ## What is not known
 
