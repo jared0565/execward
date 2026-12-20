@@ -110,6 +110,16 @@ cap: a local run costs nothing.
   **Before the change the same test made all of them**: it was run first and seen to
   fail that way. The same file is the first local test of the entry point's own gate,
   the test secret.
+- **Corrected later on 2026-12-20: that test could fail by chance.** It gathered the
+  16 answers of a batch and read them afterwards. The local runtime's client hands
+  back a wrapper around the HTTP library's response, and the library cancels a body
+  nobody has read once its own response is garbage-collected. A collection between an
+  answer and its read then fails the read with "Body is unusable: Body has already
+  been read". It happened once, in the push gate, on code the suite had passed three
+  minutes earlier. Shown outside the suite, 16 requests each time: read later, 16 of
+  16 read; read later with a collection forced in between, none of 16; read as each
+  arrived, 16 of 16. The test now reads each answer as it arrives. The cap was not at
+  fault, and nothing on Cloudflare is touched by this.
 - Not checked: anything on Cloudflare. A local database is one process; Cloudflare's
   is not, though it also takes one write at a time.
 
