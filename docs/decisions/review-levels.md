@@ -105,8 +105,9 @@ project owner to set.
 - Whether a small model finds what the large one found is not known. It must be
   measured against the findings already on file in docs/reviews/ before it is
   relied on.
-- Built on 2026-12-20 and not yet measured: `4.2.9-review-cost.md`. The same 59 files
-  would cost at most 3 cents on the small model.
+- Built and measured on 2026-12-20: `4.2.9-review-cost.md`. The same 59 files would
+  cost at most 3 cents on the small model, but the small model found only 2 of the 20
+  findings the large one had found. It is a cheap first pass, not a replacement.
 - Each such call still needs the project owner's approval.
 
 ## What must be shown before any level is trusted

@@ -107,14 +107,16 @@ export function compareFindings(
   onFile: readonly ReviewFinding[],
   candidate: readonly ReviewFinding[],
 ): { rows: { id: string; severity: string; file: string; title: string; sameFile: string[] }[]; elsewhere: string[]; found: number; missed: number } {
+  // A reviewer may name several files in the one field, parted by ";" or ",". Any one in common counts.
+  const named = (finding: ReviewFinding): string[] => finding.file.split(/[;,]/).map((path) => path.trim()).filter((path) => path !== "");
+  const shares = (one: ReviewFinding, other: ReviewFinding): boolean => named(one).some((path) => named(other).includes(path));
   const rows = onFile.map((finding) => ({
     id: finding.id,
     severity: finding.severity,
     file: finding.file,
     title: finding.title,
-    sameFile: candidate.filter((other) => other.file === finding.file).map((other) => other.id),
+    sameFile: candidate.filter((other) => shares(finding, other)).map((other) => other.id),
   }));
-  const known = new Set(onFile.map((finding) => finding.file));
   const found = rows.filter((row) => row.sameFile.length > 0).length;
-  return { rows, elsewhere: candidate.filter((other) => !known.has(other.file)).map((other) => other.id), found, missed: rows.length - found };
+  return { rows, elsewhere: candidate.filter((other) => !onFile.some((finding) => shares(finding, other))).map((other) => other.id), found, missed: rows.length - found };
 }
