@@ -283,6 +283,20 @@ describe("scheduled housekeeping", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("reminds about an open urgent item every hour for a day, then once a day", async () => {
+    const { deps, queue, sent, advance } = setup();
+    await queue.raise({ trigger: "security_exception", project: "work", runId: "run-1" });
+    const hours: number[] = [];
+    for (let hour = 1; hour <= 72; hour += 1) {
+      advance(HOUR);
+      const before = sent.length;
+      await runMaintenance(deps, "frequent");
+      if (sent.length > before) hours.push(hour);
+    }
+    // Hours after it was raised at which a reminder went.
+    expect(hours).toEqual([...Array.from({ length: 24 }, (_, at) => at + 1), 48, 72]);
+  });
+
   it("still sends a new urgent item's first email while the kill switch is set", async () => {
     const { deps, queue, advance } = setup();
     const sent: Email[] = [];

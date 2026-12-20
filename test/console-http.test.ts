@@ -429,6 +429,26 @@ describe("sending email (task 1.6.7)", () => {
     expect(sent).toBe(0);
   });
 
+  it("reminds every hour for a day and then once a day, on a timer that remembers nothing", async () => {
+    const { queue } = setup();
+    const item = await queue.raise({ trigger: "security_exception", project: "acme", runId: "run-1" });
+    const TICK = 5 * 60 * 1000;
+    const DAY_MINUTES = 24 * 60;
+    let sent = 0;
+    const times: number[] = [];
+    for (let now = item.createdAt + 2 * 60 * 1000; now <= item.createdAt + 30 * 24 * HOUR + TICK; now += TICK) {
+      const before = sent;
+      await notifier({ mailer: { send: async () => void (sent += 1) }, baseUrl: CONSOLE_URL, tickMs: TICK }).remind([item], now);
+      if (sent > before) times.push(Math.round((now - item.createdAt) / 60000));
+    }
+    // Minutes after it was raised: the first email, then one an hour to the end of the first day,
+    expect(times.slice(0, 25)).toEqual(Array.from({ length: 25 }, (_, hour) => hour * 60 + 2));
+    // then one a day.
+    expect(times.slice(25, 28)).toEqual([2 * DAY_MINUTES + 2, 3 * DAY_MINUTES + 2, 4 * DAY_MINUTES + 2]);
+    // An item left open for thirty days: 54 emails, where one an hour would be 721.
+    expect(sent).toBe(54);
+  });
+
   it("asked for first emails only, writes once about an urgent item and repeats nothing", async () => {
     const { queue } = setup();
     const item = await queue.raise({ trigger: "security_exception", project: "acme", runId: "run-1" });
