@@ -16,6 +16,10 @@
  * paid call.
  *
  * Prints one JSON line per task. Nothing printed holds a key.
+ *
+ * Cloudflare bills too: every script a model writes makes a sandbox on the test
+ * Worker. So this does not start without the project owner's approval for the run
+ * (task G.17, ./paid-run.ts), which is checked before anything else.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -27,6 +31,12 @@ import { openAIProvider } from "../src/eval/providers/openai";
 import { openRouterProvider } from "../src/eval/providers/openrouter";
 import type { ModelProvider } from "../src/eval/types";
 import type { CodeToolService } from "../src/service";
+import { paidRunOrExit } from "./paid-run";
+
+/** The most turns a model gets on one task. Each turn can run one script. */
+const MAX_TURNS = 8;
+// Two models, three tasks, and at most one sandbox a turn.
+const paidRun = await paidRunOrExit({ what: "The test app with real models", planned: 2 * 3 * MAX_TURNS });
 
 function setting(name: string, file: string): string {
   const fromEnv = process.env[name];
@@ -131,7 +141,7 @@ for (const model of MODELS) {
       codeMode: () => true,
       project: "work",
       providerRoute: "unknown",
-      maxTurns: 8,
+      maxTurns: MAX_TURNS,
       onEscalate: (escalation) => void escalated.push(`${escalation.reason}: ${escalation.error.code}`),
     });
     const correct = result.stopped === "answered" && task.expect.test(result.answer);
@@ -159,4 +169,5 @@ for (const model of MODELS) {
   }
 }
 console.log(JSON.stringify({ totalCostUsd: Number(spentUsd.toFixed(6)), capUsd: CAP_USD }));
+await paidRun.finish();
 process.exit(failed ? 2 : 0);

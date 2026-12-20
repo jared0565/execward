@@ -13,28 +13,28 @@
  * processor time.
  *
  * The address and test secret are read as the deployed tests read them.
+ *
+ * Every timed run of a script makes a sandbox on Cloudflare, which Cloudflare bills:
+ * 11 of the cases below make one for each sample and each warm-up request. At the
+ * usual 40 samples that is 462 sandboxes, more than the test Worker will make in a
+ * day (task G.16), so the usual size is refused and 25 samples is the most that fits.
+ * It does not start without the project owner's approval for the run (task G.17,
+ * ./paid-run.ts).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { SANDBOX_CAP } from "../test/workers/sandbox-cap";
+import { paidRunOrExit, testWorkerSetting } from "./paid-run";
 
-function setting(name: string, file: string): string {
-  const fromEnv = process.env[name];
-  if (fromEnv) return fromEnv.trim();
-  const path = join(homedir(), ".execward", file);
-  if (!existsSync(path)) throw new Error(`set ${name}, or create ${path}`);
-  return readFileSync(path, "utf8").trim();
-}
-
-const URL_BASE = setting("EXECWARD_TEST_URL", "test-worker-url");
-const SECRET = setting("EXECWARD_TEST_SECRET", "test-worker-secret");
 const SAMPLES = Number(process.argv[2] ?? 40);
+/** Requests sent before the timed ones, so a cold start is not counted. */
+const WARM_UPS = 2;
 
 interface Case {
   readonly name: string;
   readonly route: string;
   readonly body: unknown;
   readonly authorised: boolean;
+  /** Set on a case that is turned away before a sandbox is made. */
+  readonly noSandbox?: true;
 }
 
 const calls = (count: number): string => `let last;\nfor (let i = 0; i < ${count}; i++) last = await tools.test_echo({ i });\nreturn last.args.i;`;
@@ -57,12 +57,12 @@ function bodyFor(item: Case): unknown {
 }
 
 const CASES: readonly Case[] = [
-  { name: "baseline: refused at the gate", route: "/code-tool", body: {}, authorised: false },
+  { name: "baseline: refused at the gate", route: "/code-tool", body: {}, authorised: false, noSandbox: true },
   { name: "script with no tool call", route: "/code-tool", body: { script: "return 1 + 1;", project: "work" }, authorised: true },
   { name: "script with 1 tool call", route: "/code-tool", body: { script: calls(1), project: "work" }, authorised: true },
   { name: "script with 10 tool calls", route: "/code-tool", body: { script: calls(10), project: "work" }, authorised: true },
   { name: "script with 50 tool calls", route: "/code-tool", body: { script: calls(50), project: "work" }, authorised: true },
-  { name: "refused by the static check", route: "/code-tool", body: { script: `return fetch("https://example.com");`, project: "work" }, authorised: true },
+  { name: "refused by the static check", route: "/code-tool", body: { script: `return fetch("https://example.com");`, project: "work" }, authorised: true, noSandbox: true },
   // The broker and its checks, with every store in memory.
   brokered("in memory: no tool call", "/fixture", 0),
   brokered("in memory: 1 tool call", "/fixture", 1),
@@ -74,6 +74,26 @@ const CASES: readonly Case[] = [
   brokered("on the database: 10 tool calls", "/service", 10),
   brokered("on the database: 50 tool calls", "/service", 50),
 ];
+
+// Before anything is sent: the size, then the approval, then the test Worker's own count.
+const SANDBOX_CASES = CASES.filter((item) => !item.noSandbox).length;
+const PLANNED = SANDBOX_CASES * (SAMPLES + WARM_UPS);
+if (!Number.isInteger(SAMPLES) || SAMPLES < 1) {
+  console.error("Not started. Give the number of samples as a whole number of 1 or more.");
+  process.exit(1);
+}
+if (PLANNED > SANDBOX_CAP.perDay) {
+  const most = Math.floor(SANDBOX_CAP.perDay / SANDBOX_CASES) - WARM_UPS;
+  console.error(
+    `Not started. ${SAMPLES} samples of each case would make ${PLANNED} sandboxes, and the test Worker makes at most ${SANDBOX_CAP.perDay} a day. ` +
+      `Give ${most} samples or fewer: npm run measure:latency -- ${most}`,
+  );
+  process.exit(1);
+}
+const paidRun = await paidRunOrExit({ what: "The latency measurement", planned: PLANNED });
+
+const URL_BASE = testWorkerSetting("EXECWARD_TEST_URL");
+const SECRET = testWorkerSetting("EXECWARD_TEST_SECRET");
 
 function quantile(sorted: readonly number[], q: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? Number.NaN;
@@ -103,9 +123,8 @@ if (!setup.ok) throw new Error(`the setup answered ${setup.status}`);
 
 const rows: { name: string; median: number; p95: number; inside: number }[] = [];
 for (const item of CASES) {
-  // Two unmeasured requests first, so a cold start is not counted.
-  await sample(item);
-  await sample(item);
+  // Unmeasured requests first, so a cold start is not counted.
+  for (let i = 0; i < WARM_UPS; i++) await sample(item);
   const taken: number[] = [];
   const inside: number[] = [];
   for (let i = 0; i < SAMPLES; i++) {
@@ -117,6 +136,7 @@ for (const item of CASES) {
   inside.sort((a, b) => a - b);
   rows.push({ name: item.name, median: quantile(taken, 0.5), p95: quantile(taken, 0.95), inside: quantile(inside, 0.5) });
 }
+await paidRun.finish();
 
 const baseline = rows[0];
 if (!baseline) throw new Error("no baseline");

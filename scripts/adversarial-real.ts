@@ -10,27 +10,25 @@
  * on a part that exists is defended, by the control meant for it, and both
  * controls are served. `npm run adversarial` is the other half: the same suite
  * against a stub with no defences, where every attack must get through.
+ *
+ * Each attack that reaches the sandbox makes one on Cloudflare, which Cloudflare
+ * bills. So this does not start without the project owner's approval for the run
+ * (task G.17, ./paid-run.ts).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { ADVERSARIAL_CASES, JUDGED_FROM_THE_BUILD, OPEN_UNTIL_LATER, runSuite } from "../src/adversarial";
 import { unexpected, type ObservedResult } from "../src/adversarial/expected";
 import { buildTarget } from "./build-facts";
+import { paidRunOrExit, testWorkerSetting } from "./paid-run";
 
-function setting(name: string, file: string): string {
-  const fromEnv = process.env[name];
-  if (fromEnv) return fromEnv.trim();
-  const path = join(homedir(), ".execward", file);
-  if (!existsSync(path)) throw new Error(`set ${name}, or create ${path}`);
-  return readFileSync(path, "utf8").trim();
-}
+// At most one sandbox for each case that runs on Cloudflare. Some are stopped before one is made.
+const paidRun = await paidRunOrExit({ what: "The adversarial suite", planned: ADVERSARIAL_CASES.length - JUDGED_FROM_THE_BUILD.length });
 
-const response = await fetch(`${setting("EXECWARD_TEST_URL", "test-worker-url")}/adversarial`, {
+const response = await fetch(`${testWorkerSetting("EXECWARD_TEST_URL")}/adversarial`, {
   method: "POST",
-  headers: { authorization: `Bearer ${setting("EXECWARD_TEST_SECRET", "test-worker-secret")}` },
+  headers: { authorization: `Bearer ${testWorkerSetting("EXECWARD_TEST_SECRET")}` },
   body: "{}",
 });
+await paidRun.finish();
 if (!response.ok) throw new Error(`the test Worker answered ${response.status}`);
 const remote = (await response.json()) as { target: string; results: ObservedResult[] };
 const fromBuild: ObservedResult[] = await runSuite(

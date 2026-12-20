@@ -38,6 +38,7 @@ import { finalRuns, type ReportRow } from "../src/eval/report";
 import { runWithFallback } from "../src/eval/routes";
 import { buildGithubTasks } from "../src/eval/tasks/github-tasks";
 import { buildGoldenTasks } from "../src/eval/tasks/golden";
+import { paidRunOrExit } from "./paid-run";
 import {
   BASELINE_TARGET_NAMES,
   baselineTargets,
@@ -105,6 +106,12 @@ async function main(): Promise<number> {
       `${directRoute ? "direct provider APIs" : "OpenRouter first"}, cap $${capUsd}`,
   );
   if (process.argv.includes("--dry-run")) return 0;
+  // The scripts of the code and both arms run on the test Worker on Cloudflare, and each
+  // makes a sandbox there that Cloudflare bills. Those arms do not start without the
+  // project owner's approval for the run (task G.17). About two scripts a run, by the
+  // runs on record.
+  const onCloudflare = tasks.length * models * runs * arms.filter((arm) => arm === "code" || arm === "both").length;
+  const paidRun = onCloudflare > 0 ? await paidRunOrExit({ what: "The eval suite's scripts", planned: onCloudflare * 2 }) : undefined;
   assertKeysPresent(process.env, REQUIRED_KEYS);
   const targets = baselineTargets();
   const jobs: Job[] = [];
@@ -219,6 +226,7 @@ ${String(input.script)}
     }
   }
   console.log(`spent $${spentUsd.toFixed(4)} of the $${capUsd} cap; results in ${out}`);
+  await paidRun?.finish();
   if (skipped > 0) {
     console.log(`STOPPED BY THE CAP: ${skipped} runs were not started.`);
     return 1;
