@@ -44,6 +44,26 @@ afterAll(async () => {
 
 const run = (script = "return 1 + 1;", headers: Record<string, string> = AUTHORISED) => worker.fetch(`${ADDRESS}/`, { method: "POST", headers, body: JSON.stringify({ script }) });
 
+/**
+ * Sends one script and reads the whole answer before doing anything else.
+ *
+ * An answer must not be set aside to be read later. What `worker.fetch` hands back wraps
+ * the response the HTTP library made, and that library cancels a body nobody has read
+ * once its own response is garbage-collected. A collection between the answer and the
+ * read then fails the read with "Body is unusable: Body has already been read". It did,
+ * once, in the push gate on 2026-12-20, when sixteen answers were gathered first and read
+ * afterwards. Forcing a collection at that point failed all sixteen; reading each at once
+ * failed none.
+ */
+async function answered(script?: string): Promise<{ status: number; refusal?: unknown }> {
+  const response = await run(script);
+  if (response.status === 200) {
+    await response.arrayBuffer();
+    return { status: 200 };
+  }
+  return { status: response.status, refusal: await response.json() };
+}
+
 async function count(): Promise<SandboxCount> {
   const response = await worker.fetch(`${ADDRESS}/sandbox-count`, { headers: AUTHORISED });
   if (!response.ok) throw new Error(`the count answered ${response.status}`);
@@ -95,11 +115,9 @@ describe("the test Worker's deployed entry point, in the local Workers runtime",
     const statuses: number[] = [];
     const refusals: unknown[] = [];
     for (let sent = 0; sent < wanted; sent += 16) {
-      const batch = await Promise.all(Array.from({ length: Math.min(16, wanted - sent) }, () => run()));
-      for (const response of batch) {
-        statuses.push(response.status);
-        if (response.status === 200) await response.arrayBuffer();
-        else refusals.push(await response.json());
+      for (const { status, refusal } of await Promise.all(Array.from({ length: Math.min(16, wanted - sent) }, () => answered()))) {
+        statuses.push(status);
+        if (status !== 200) refusals.push(refusal);
       }
     }
     // The count is kept by the day, so a run of this test across midnight UTC proves nothing either way.
