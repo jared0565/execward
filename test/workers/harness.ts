@@ -2,7 +2,12 @@
  * Test-only Worker. It runs the real Dynamic Worker executor inside the local
  * Workers runtime, against a scripted `SandboxHost`, so the tests in
  * ../executor-dynamic-worker.test.ts can observe what a script can and cannot
- * do. It is never deployed; production has no route that runs a script yet.
+ * do.
+ *
+ * It is also what the test Worker on Cloudflare serves, behind the test secret
+ * and the cap on sandboxes in ./deployed.ts. Until 2026-12-20 this comment said
+ * it is never deployed. Every route here that runs a script makes a sandbox,
+ * and on Cloudflare each one is billed.
  */
 import type { DataClass } from "../../src/contracts/policy";
 import type { ExecutionLimits } from "../../src/executor";
