@@ -2,8 +2,9 @@
 
 aramid's scheduled review is a model reading commits. It wrote these two findings. The
 project owner asked on 2026-11-30 for both to be checked against the code and for what
-is real to be fixed. Neither finding has been closed in aramid's ledger: that is the
-project owner's to do.
+is real to be fixed. Closing a finding in aramid's ledger is the project owner's to
+decide. On 2026-12-20 the owner decided: the first is closed, the second stays open.
+See "In aramid's ledger" at the end.
 
 A third finding from the same review, on the label tool (`39299590f99b`), was real and
 is recorded in `docs/decisions/3.1.3-first-write-tool.md`, "Corrected on 2026-11-30".
@@ -79,3 +80,26 @@ made mistakes it could fix, does not close the others.
 - Another caller is not affected. Today there is one.
 - Not seen on production. It is covered by local tests, with each part of the rule
   shown to fail a test when taken out.
+
+## In aramid's ledger, 2026-12-20
+
+The project owner was asked what to do with the two findings in the ledger: close the
+first and keep the second open (recommended), close both, or leave both open. The
+answer, in the owner's words: "If this belong to us here in this repo then do option 1,
+otherwise leave a message for Aramid Agent in the channel for it to fix."
+
+Both findings are about this repository's own code: the ledger names
+`src/tools/github-inventory.ts` for the first and `src/mcp/production.ts` for the
+second. So the first option was carried out, and nothing was sent to aramid.
+
+- **`f60d785cf1e1`: closed, as answered in the code.** Recorded in the ledger with
+  `aramid override` and the reason: the connector hands over only named fields, each
+  cut to one line of 200 characters, and a test holds the two lists together. Before
+  closing it the rule was read again in `src/connectors/github.ts` and
+  `test/github-connector.test.ts` was run: 25 tests passed. The risk left and accepted
+  is the one in section 1: a title is still one line of text another person wrote.
+- **`0a0a21da547f`: left open,** as a reminder of what section 2 leaves to do. A
+  project is not tied to a person, which matters on the day a second person can sign
+  in. Quotas and spend caps are counted for each project and not across them.
+
+After it the ledger had 186 open findings and one overridden.
