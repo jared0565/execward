@@ -1,8 +1,7 @@
 # Task G.16: the test Worker on Cloudflare makes only so many sandboxes
 
-**Status: built, and shown locally, on 2026-12-20. Not yet in force on Cloudflare: the
-test Worker there is still the one deployed on 2026-11-30, which has no cap. What is
-still owed is at the end.**
+**Status: done on 2026-12-20. Built and shown locally, then deployed and shown on
+Cloudflare without making a sandbox. What was done there is at the end.**
 
 ## What was wrong
 
@@ -114,14 +113,33 @@ cap: a local run costs nothing.
 - Not checked: anything on Cloudflare. A local database is one process; Cloudflare's
   is not, though it also takes one write at a time.
 
-## Still owed
+## On Cloudflare, 2026-12-20
 
-1. **Deploy the test Worker**, so the cap is in force. Until then the one on
-   Cloudflare has none. Deploying is not billed, and it is the owner's go: it also
-   puts twenty days of other changes, and the `wrangler` version of pull request 173,
-   on the test Worker.
-2. **Show it on Cloudflare without making a sandbox.** Read `/sandbox-count`. Then set
-   today's count to 300 by hand in the test database, ask for one sandbox, expect
-   `429`, and set the count back.
-3. **At the first approved run of the deployed tests**, read the count before and
-   after. The difference is what the run made, and goes in the spend log.
+When this was merged it listed three things still owed. The first two were done the
+same day, on the owner's approval by option question: "Deploy and prove a refusal
+(Recommended)", from that, "Deploy only" and "Bypass". The row is in
+`docs/governance/spend-log.md`.
+
+1. **Deployed**, at 08:27 UTC, from `da70c6b`: test Worker version `120e5ffd`. The
+   one before it, from 2026-11-30, had no cap. The deploy also put twenty days of
+   other changes, and the `wrangler` version of pull request 173, on the test Worker.
+   No test was run against them.
+2. **Shown on Cloudflare without making a sandbox**, 08:28 to 08:29 UTC:
+
+   | Step | Result |
+   |---|---|
+   | `GET /sandbox-count` on the new version | 200: 0 today, 0 in the cycle, caps 300 and 500 |
+   | Today's count set to 300 by hand in the test database | The count route gave 300 |
+   | One sandbox asked for | `429`, `sandbox_cap_reached`, with the message and both counts |
+   | A script that does not parse, which needs no sandbox | 200, as before |
+   | The count afterwards | 300 still |
+   | Today's count set back to 0 by hand | The count route gave 0 |
+
+   A failure would have been a `200` with a finished run at the third step, and one
+   sandbox made. Sandboxes made: none. Billed: nothing.
+3. **Carried into task G.17**: each command that reaches the test Worker now prints
+   the count before and after its run, so the number a run made goes in the spend log
+   with it.
+
+Not shown on Cloudflare: 300 real sandboxes counted one by one, and two requests
+racing for the last place. Both are shown locally, on the same statement.
