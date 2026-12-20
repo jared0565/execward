@@ -48,6 +48,7 @@ never edited to change what happened; a correction is a new row that names the o
 
 | When | What | Billed by | Asked and answered | Cap | Amount | Evidence |
 |---|---|---|---|---|---|---|
+| Invoice dated 2026-12-19; entered 2026-12-20, about 07:00 UTC | **A bill.** Cloudflare's invoice for the billing cycle from 19 November to 18 December 2026. It is the first bill entered in this log. Most of it is for sandboxes. By inference nearly all of those were made by test runs on the test Worker, 238 of which GitHub started by itself: see "Paid things found to have run without anyone being asked" | Cloudflare | Not asked when the money was spent: nobody was. On 2026-12-20 the owner was asked by option question how this row should name the invoice: "Without the number (Recommended)", "With the invoice number" or "The figures are wrong". The owner chose "Without the number (Recommended)", which also confirmed the figures | None | **$45.39**: $5.00 for the Workers Paid plan (19 December to 18 January) and **$40.39** for 21,197 Dynamic Workers, which are the sandboxes, made between 19 November and 18 December. The first 1,000 are included; 20,197 at $0.002 is $40.39. Every other line is $0.00. Reported by the project owner from the invoice. No session has seen the invoice | The owner's answer of 2026-12-20. Cloudflare's pricing page for Dynamic Workers, read 2026-12-20. The invoice is not in the repository |
 | 2026-12-20, 02:55 to 02:57 UTC | **Paid run.** The measurement for task 4.2.9: two calls to the small model `gpt-6-luna`, each reviewing the code as one of the first two reviews saw it, to see whether it finds what the large model found | OpenAI | Asked by option question, naming OpenAI and at most 4 cents: "Run both calls (Recommended)", "Run one call only" or "Bypass". The owner chose "Run both calls (Recommended)" | $0.05 on each call, set in the script. The script sized each at $0.02 at most before sending | **$0.0178**: $0.006947 and $0.010853, the script's own count from the tokens OpenAI reported, at the price list's rate. Not checked against OpenAI's bill | `docs/reviews/4.2.9-small-model-on-1.9.7.json`, `docs/reviews/4.2.9-small-model-on-2.3.3.json`; the result is in `docs/decisions/4.2.9-review-cost.md` |
 | 2026-12-20, about 02:35 UTC | Dry runs of the review of our own code, to size what a cheaper review would cost (task 4.2.9). A dry run sends nothing. They were run with the model key taken out of the environment, so that no call could be made by mistake | Nobody: no call was made | Not asked: nothing could bill | None | $0 | `docs/decisions/4.2.9-review-cost.md` |
 | 2026-12-20, about 02:30 UTC | A run of the sandbox tests on Cloudflare (16 cases start containers on the test Worker). Pull request 173 changed the `wrangler` and `workerd` versions on 2026-12-19 and no such run has happened since 2026-11-30 | Cloudflare | Asked by option question: "Wait for the kill switch (Recommended)", "Run it now" or "Bypass". The owner chose "Wait for the kill switch (Recommended)". It is to be asked again before the kill switch is cleared | None | $0. Not run. Isolation and limits are not yet proven on Cloudflare for the new versions; the local tests pass | The newest run of "Sandbox on Cloudflare" is still 2026-11-30 |
@@ -77,6 +78,30 @@ Counted on GitHub on 2026-12-19 (`gh run list --workflow deployed.yml`):
 **What it cost is not known.** No one has read Cloudflare's bill from a session. The
 last run was on 2026-11-30, so nothing has been added since.
 
+**Added 2026-12-20: what it cost is now known, as the owner reported it.** Cloudflare's
+invoice of 2026-12-19 charged $40.39 for 21,197 sandboxes made between 19 November and
+18 December. See the row for it in the log above.
+
+- **That nearly all of them came from these test runs is an inference, not a reading.**
+  It rests on three things read first-hand: 238 test runs in the eight days from
+  2026-11-23 to 2026-11-30; production's own log, which holds 59 runs in November;
+  and the code, in which production allows a project 500 runs a day while the test
+  Worker has no cap at all (`src/limits.ts`, `test/workers/harness.ts`).
+- A draft on lowering costs, written in another session on 2026-12-20, adds figures
+  from Cloudflare's analytics. It does not say who read them, and this session has
+  not seen them: every one of the sandboxes was made between 23 and 30 November; the
+  daily counts add up to 21,254, not the 21,197 billed, and the gap is not explained;
+  the analytics do not split the count by Worker.
+- One full run of the deployed tests makes about 75 to 100 sandboxes. That is a count
+  of the test files on 2026-12-20, not a measurement.
+- **Nothing limits how many sandboxes the test Worker makes.** The workflow now starts
+  only by hand. That stops GitHub from starting a run; it does not stop a loop.
+- Cloudflare offers nothing that would have stopped it (its documentation, read
+  2026-12-20). A budget alert only sends an email, the day after. A spending limit
+  for Workers counts, by its own list, requests and processor time; the charge for
+  sandboxes made is not on that list. And it covers the whole account, so reaching
+  it would stop every Worker on the account.
+
 ## What can bill, and how each is started
 
 Read from the code and the workflows on 2026-12-19. "Asked first" is the state after the
@@ -84,8 +109,9 @@ pull request that started this log.
 
 | What | Billed by | How it starts | Asked first | Where it is recorded |
 |---|---|---|---|---|
-| The deployed tests (`npm run test:deployed`): the sandbox cases on the test Worker, 16 of which start containers | Cloudflare | By hand: the check chain in its `deployed` mode, or the start button of the GitHub workflow | Yes, from 2026-12-19 | Here. GitHub keeps each run with the approval that was typed in |
-| Each sandbox run on Cloudflare: a run on production, a live check after a deploy, each deployed test case that runs a script | Cloudflare. The plan includes 1,000 new Dynamic Workers a month; beyond that each is $0.002, if every run counts as one. See `docs/research/0.1.2-dynamic-workers.md`: that is an assumption and is not confirmed | By use of the service; by a live check; by the deployed tests | **Not settled.** A live check after a deploy has not been asked for one by one. To be put to the owner | The audit log on production records each run's start and end |
+| The deployed tests (`npm run test:deployed`): the sandbox cases on the test Worker, 16 of which start containers | Cloudflare | By hand: the check chain in its `deployed` mode, or the start button of the GitHub workflow | Yes, from 2026-12-19. GitHub's workflow will not start without the approval typed in. The command on the owner's machine asks for nothing: only the rule holds it | Here. GitHub keeps each run with the approval that was typed in |
+| Two more commands that call the same test Worker and so make sandboxes on Cloudflare: `npm run measure:latency` and `npm run adversarial:real`. Added 2026-12-20: this table did not name them | Cloudflare | By hand | Under the same rule. Neither command asks for anything before it starts | Here |
+| Each sandbox run on Cloudflare: a run on production, a live check after a deploy, each deployed test case that runs a script | Cloudflare. The plan includes 1,000 new Dynamic Workers a month; beyond that each is $0.002, and every run counts as one. Until 2026-12-20 this row called that an unconfirmed assumption. Cloudflare's pricing page now says it in so many words for `load()`, which is how ExecWard makes a sandbox, and the invoice of 2026-12-19 bears it out | By use of the service; by a live check; by the deployed tests and the two commands above | **Not settled.** A live check after a deploy has not been asked for one by one. To be put to the owner | The audit log on production records each run's start and end. Nothing counts the sandboxes the test Worker makes |
 | Review of the code by another model family (`scripts/sandbox-review.ts`) | OpenAI | By hand, with a cap given on the command line | Yes | Here, and the review's own record under `docs/reviews/` |
 | The reviewer's daily check on production (`src/worker/scheduled.ts`, once a day on the timer) | OpenAI | **By itself**, except while the kill switch is set (from 2026-12-19) | Yes, once: on 2026-12-19 the owner chose to keep it, with its cost entered here window by window. Code holds all verification to $1 a day and $10 a month (`VERIFICATION_BUDGET` in `src/limits.ts`) | The audit log on production, and a line `execward_verification` in the platform's log for each call |
 | The reviewer on a run (`src/verify/production.ts`) | OpenAI | By use: a run that is reviewed | Under the same budget; not asked run by run | The same two places |
@@ -139,6 +165,9 @@ review calls of 29 and 30 November. Read that total with these in mind:
 
 - The reviewer's daily check on production from 2026-11-27 on. See the next section.
 - Anything Cloudflare billed: the plan, the sandbox runs, the containers, email.
+  Added 2026-12-20: Cloudflare's invoice of 2026-12-19 is in the log at the top. As
+  the owner reported it, every line but the plan and the sandboxes was $0.00, so the
+  containers and the email cost nothing in that cycle.
 - Any spending that no record states.
 
 ## What production's own counters say
@@ -185,9 +214,18 @@ still read 5,733 millionths.
 
 ## What is not known
 
-- **No amount in this repository has been checked against a bill.** Every figure so far
-  is what a script reported or what a record states. The billing pages of OpenAI,
-  OpenRouter and Cloudflare have never been read from a session.
-- Whether Cloudflare billed anything for the sandbox runs or the containers.
-- Which plan and which agreement the Cloudflare account is under.
+- **No model call's amount has been checked against a bill.** Every such figure is what
+  a script reported or what a record states. The billing pages of OpenAI and
+  OpenRouter have never been read, by a session or for this log.
+- **One bill is on record since 2026-12-20:** Cloudflare's invoice of 2026-12-19, as
+  the owner reported it. No session has read it or any of Cloudflare's billing pages.
+  Until that date this list said that no amount at all had been checked against a
+  bill, and that it was not known whether Cloudflare had billed anything for the
+  sandbox runs or the containers. It billed $40.39 for the sandboxes and nothing for
+  the containers.
+- How many of the billed sandboxes each Worker made. Cloudflare's analytics are said
+  not to split the count.
+- Which agreement the Cloudflare account is under. Its plan is Workers Paid, at $5 a
+  month, by the same invoice.
 - Which service bills aramid's scheduled model review.
+- Nothing yet enters each later invoice here. Sessions cannot read bills.
