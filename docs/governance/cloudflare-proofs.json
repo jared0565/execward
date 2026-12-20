@@ -18,6 +18,12 @@
       "why": "Pull request 173 changed the wrangler and workerd versions. To be asked again before the kill switch is cleared, and made as one run with whatever else is due by then.",
       "answer": "Defer",
       "words": "Wait for the kill switch (Recommended)"
+    },
+    {
+      "since": "2026-12-20",
+      "why": "Task G.21 changed the sandbox's code: the executor now lets go of a sandbox's call when a run ends (src/executor/dynamic-worker.ts). Proven in the local runtime only. To be made as one run with the run above, and asked again before the kill switch is cleared. Production runs no scripts while the kill switch is set.",
+      "answer": "Defer",
+      "words": "Defer (Recommended)"
     }
   ]
 }
