@@ -15,17 +15,32 @@
  *            (task 3.1.3) and what to look for there.
  * --dry-run  Prints the size and the most it could cost, and makes no call.
  *
+ * The cheaper way, for a change (task 4.2.9):
+ *
+ *   npx tsx scripts/sandbox-review.ts --cap 0.05 --model gpt-6-luna --since <git ref> --out <file> [--hints <file>]
+ *
+ * --since    Reviews only what changed between that commit and HEAD: the diff, each
+ *            changed file whole, and the records that changed with them. Not with
+ *            --gate2 or --writes. Needs --out, so that no earlier record is written over.
+ * --hints    With --since: a file of scanner findings, one a line, as
+ *            `aramid ledger filter --status open` prints them. Only the rule and the
+ *            place of each are sent, and only for files in the change.
+ * --compare  A review on file. After the call, its findings are set beside the new
+ *            ones, file by file. With --candidate <file> no call is made: the two
+ *            files are compared and that is all.
+ * --at       Reads every file as it stood at that commit, not as it is now. For
+ *            measuring a model against a review on file: the flaws that review
+ *            found have been fixed since, so today's code cannot show them. A
+ *            listed file that was not there yet is left out and named. With
+ *            --compare, says whether the same files are being sent. Not with --since.
+ *
  * Sends source files from this repository and the threat table. Nothing else.
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import OpenAI from "openai";
-
-/** US dollars per million tokens, from the provider's price page on 2026-11-23. */
-const PRICES: Readonly<Record<string, { input: number; output: number }>> = {
-  "gpt-6.2-astra": { input: 8, output: 40 },
-  "gpt-6.2-sol": { input: 2, output: 10 },
-};
+import { REVIEW_PRICES, changedFilesToSend, compareFindings, fileListDifference, hintsFor, sizeCall, type ReviewFinding } from "../src/review/own-review";
 
 const FOLDERS = ["src/executor", "src/static-check", "src/broker"];
 const FILES = ["src/code-tool/run.ts", "src/code-tool/present.ts", "src/code-tool/attempts.ts", "docs/decisions/1.2.2-limits-on-cloudflare.md"];
@@ -115,22 +130,68 @@ Be concrete. Cite the file and the function. Give a script or input that would s
 Reply with JSON only, no code fence:
 {"summary": string, "findings": [{"id": "F1", "severity": "critical"|"high"|"medium"|"low"|"info", "threat": number or null, "file": string, "where": string, "title": string, "detail": string, "proof": string, "fix": string, "confidence": "high"|"medium"|"low"}], "checked_and_sound": [string], "not_reviewable_from_source": [string]}`;
 
+/** `--since`: a review of a change (task 4.2.9). Said in place of the instructions for a later pass. */
+const CHANGE_INSTRUCTIONS = `
+
+This is a review of a CHANGE, not of the whole system. You are given, in this order: the threat table; the diff since an earlier commit; any scanner findings; then each changed file whole, with the decision and review records that changed with them. Files that did not change are not shown. They were reviewed before: do not report on them, and where you cannot be sure of something without one, say which file in not_reviewable_from_source.
+
+Look hardest at what the diff adds, removes or weakens: a check that moved or went, an error path that now fails open, a new way in, a limit that changed, a comment or record that says more than the code does.
+
+"Scanner findings", when present, lists places in these files where a scanner raised something, by rule and line only. They are hints about where to look, not verdicts. A place with no flaw is not a finding.`;
+
 function option(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
+/** The findings in a review record written by this script. A record with none gives none. */
+function findingsIn(path: string): ReviewFinding[] {
+  const record = JSON.parse(readFileSync(path, "utf8")) as { review?: { findings?: unknown } };
+  const findings = Array.isArray(record.review?.findings) ? (record.review.findings as Record<string, unknown>[]) : [];
+  return findings.map((finding) => ({ id: String(finding.id), severity: String(finding.severity), file: String(finding.file), title: String(finding.title) }));
+}
+
+/** Prints a review on file beside another, file by file. Makes no call. */
+function printComparison(onFilePath: string, candidatePath: string): void {
+  const compared = compareFindings(findingsIn(onFilePath), findingsIn(candidatePath));
+  console.log(`\nOn file: ${onFilePath}. Beside it: ${candidatePath}.`);
+  console.log(`${compared.rows.length} findings on file. ${compared.found} have a finding in the same file beside them; ${compared.missed} have none.`);
+  console.log("A finding in the same file is a place to look, not proof that it is the same finding. Read both.\n");
+  console.log("| On file | Severity | File | Title | In the same file, beside it |");
+  console.log("|---|---|---|---|---|");
+  for (const row of compared.rows) console.log(`| ${row.id} | ${row.severity} | ${row.file} | ${row.title} | ${row.sameFile.join(", ") || "none"} |`);
+  console.log(`\nBeside it only, in files with no finding on file: ${compared.elsewhere.join(", ") || "none"}`);
+}
+
 async function main(): Promise<void> {
+  // Two records compared, and nothing sent: free.
+  const compare = option("compare");
+  const candidate = option("candidate");
+  if (candidate !== undefined) {
+    if (compare === undefined) throw new Error("Cannot start: --candidate needs --compare <a review on file>");
+    printComparison(compare, candidate);
+    return;
+  }
+
   const cap = Number(option("cap"));
   if (!Number.isFinite(cap) || cap <= 0) throw new Error("Cannot start: give a spend cap in US dollars, for example --cap 2");
   const model = option("model") ?? "gpt-6.2-astra";
-  const price = PRICES[model];
+  const price = REVIEW_PRICES[model];
   if (!price) throw new Error(`Cannot start: no price is recorded for ${model}`);
   const gate2 = process.argv.includes("--gate2");
   const writes = process.argv.includes("--writes");
   if (gate2 && writes) throw new Error("Cannot start: give --gate2 or --writes, not both");
-  const out = option("out") ?? (writes && process.argv.includes("--recheck") ? "docs/reviews/G.10-writes-recheck.json" : writes ? "docs/reviews/G.10-writes-review.json" : gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
+  const since = option("since");
+  if (since !== undefined && (gate2 || writes)) throw new Error("Cannot start: --since reviews a change; give it without --gate2 or --writes");
+  // A commit's name, and never something git would read as an option.
+  if (since !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/~^-]*$/.test(since)) throw new Error("Cannot start: --since takes a commit, a tag or a branch");
+  const at = option("at");
+  if (at !== undefined && since !== undefined) throw new Error("Cannot start: give --at or --since, not both");
+  if (at !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/~^-]*$/.test(at)) throw new Error("Cannot start: --at takes a commit, a tag or a branch");
   const dryRun = process.argv.includes("--dry-run");
+  // A review of a change or of an earlier commit is not one of the numbered reviews: it must not be written over one.
+  if ((since !== undefined || at !== undefined) && !dryRun && option("out") === undefined) throw new Error(`Cannot start: with --${since !== undefined ? "since" : "at"}, say where the reply goes: --out <file>`);
+  const out = option("out") ?? (writes && process.argv.includes("--recheck") ? "docs/reviews/G.10-writes-recheck.json" : writes ? "docs/reviews/G.10-writes-review.json" : gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
   if (!dryRun && !process.env.OPENAI_API_KEY) throw new Error("Cannot start: OPENAI_API_KEY is not set");
 
   const folders = writes ? [...FOLDERS, ...WRITES_FOLDERS] : gate2 ? [...FOLDERS, ...GATE2_FOLDERS] : FOLDERS;
@@ -145,17 +206,58 @@ async function main(): Promise<void> {
       : FILES;
   // A file named twice is sent once.
   const files = [...new Set(listed)];
-  const extra = writes ? `${WRITES_INSTRUCTIONS}${wiring ? WIRING_INSTRUCTIONS : ""}` : gate2 ? GATE2_INSTRUCTIONS : "";
+  const extra = since !== undefined ? CHANGE_INSTRUCTIONS : writes ? `${WRITES_INSTRUCTIONS}${wiring ? WIRING_INSTRUCTIONS : ""}` : gate2 ? GATE2_INSTRUCTIONS : "";
   const instructions = extra === "" ? INSTRUCTIONS : INSTRUCTIONS.replace("\n\nReply with JSON only", `${extra}\n\nReply with JSON only`);
-  const paths = [...folders.flatMap((folder) => readdirSync(folder).filter((name) => name.endsWith(".ts")).sort().map((name) => join(folder, name).replaceAll("\\", "/"))), ...files];
-  const input = [`# Threat table\n\n${readFileSync(THREATS, "utf8")}`, ...paths.map((path) => `# File: ${path}\n\n${readFileSync(path, "utf8")}`)].join("\n\n---\n\n");
+  // A review of a change is sent the files the change touched. Every other review is sent all it covers.
+  const git = (args: readonly string[]): string => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  // With --at, a file and a folder are read as that commit holds them.
+  const namesIn = (folder: string): string[] => {
+    if (at === undefined) return readdirSync(folder);
+    try {
+      return git(["ls-tree", "--name-only", `${at}:${folder}`]).split("\n").filter((name) => name !== "");
+    } catch {
+      return []; // The folder was not there yet.
+    }
+  };
+  const there = (path: string): boolean => {
+    if (at === undefined) return true;
+    try {
+      git(["cat-file", "-e", `${at}:${path}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const read = (path: string): string => (at === undefined ? readFileSync(path, "utf8") : git(["show", `${at}:${path}`]));
+  const leftOut = files.filter((path) => !there(path));
+  const paths =
+    since !== undefined
+      ? changedFilesToSend(git(["diff", "--name-only", `${since}...HEAD`]).split("\n").filter((line) => line !== ""), existsSync)
+      : [...folders.flatMap((folder) => namesIn(folder).filter((name) => name.endsWith(".ts")).sort().map((name) => join(folder, name).replaceAll("\\", "/"))), ...files.filter((path) => !leftOut.includes(path))];
+  if (paths.length === 0) throw new Error(since !== undefined ? `Cannot start: nothing a review reads has changed since ${since}` : `Cannot start: none of the files this review reads is in ${at}`);
+  if (leftOut.length > 0) console.log(`Not in ${at}, so left out: ${leftOut.join(", ")}`);
+  const hintsFile = option("hints");
+  if (hintsFile !== undefined && since === undefined) throw new Error("Cannot start: --hints goes with --since");
+  const hints = hintsFile === undefined ? [] : hintsFor(readFileSync(hintsFile, "utf8").split(/\r?\n/), paths);
+  const change =
+    since === undefined
+      ? []
+      : [`# What changed since ${since}\n\n${git(["diff", `${since}...HEAD`, "--", ...paths])}`, ...(hints.length > 0 ? [`# Scanner findings\n\n${hints.join("\n")}`] : [])];
+  const input = [`# Threat table\n\n${read(THREATS)}`, ...change, ...paths.map((path) => `# File: ${path}\n\n${read(path)}`)].join("\n\n---\n\n");
 
-  // Sized before the call: three characters a token is a high estimate for source code.
-  const inputEstimate = Math.ceil((input.length + instructions.length) / 3);
-  const maxOutputTokens = Math.floor(((cap - (inputEstimate * price.input) / 1e6) * 1e6) / price.output);
-  if (maxOutputTokens < 4000) throw new Error(`Cannot start: the cap leaves room for only ${maxOutputTokens} output tokens`);
-  const outputLimit = Math.min(maxOutputTokens, 24_000);
-  console.log(`${model}: ${paths.length} files, about ${inputEstimate} input tokens, at most ${outputLimit} output tokens, at most $${((inputEstimate * price.input + outputLimit * price.output) / 1e6).toFixed(2)}`);
+  // Sized before the call, so that it cannot cost more than the cap.
+  const { inputTokens: inputEstimate, outputTokens: outputLimit, mostUsd } = sizeCall(input.length + instructions.length, price, cap);
+  console.log(`${model}: ${paths.length} files${at === undefined ? "" : ` as at ${at}`}${since === undefined ? "" : ` changed since ${since}, ${hints.length} scanner hints`}, about ${inputEstimate} input tokens, at most ${outputLimit} output tokens, at most $${mostUsd.toFixed(2)}`);
+  // Two reviews can be set side by side only if they read the same files.
+  if (compare !== undefined) {
+    const earlier = (JSON.parse(readFileSync(compare, "utf8")) as { files?: unknown }).files;
+    const difference = fileListDifference(Array.isArray(earlier) ? earlier.map(String) : [], paths);
+    console.log(
+      difference.notSent.length + difference.added.length === 0
+        ? `The same ${paths.length} files as ${compare} was sent.`
+        : `NOT the same files as ${compare} was sent. Not sent now: ${difference.notSent.join(", ") || "none"}. Sent now and not then: ${difference.added.join(", ") || "none"}.`,
+    );
+  }
   if (dryRun) return;
 
   const response = await new OpenAI().responses.create({ model, instructions, input, max_output_tokens: outputLimit });
@@ -171,6 +273,7 @@ async function main(): Promise<void> {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify({ model: response.model, status: response.status, files: paths, inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens, costUsd, review }, null, 2)}\n`);
   console.log(`status ${response.status}; ${usage?.input_tokens} input and ${usage?.output_tokens} output tokens; $${costUsd.toFixed(4)}; written to ${out}`);
+  if (compare !== undefined) printComparison(compare, out);
 }
 
 main().catch((error: unknown) => {
