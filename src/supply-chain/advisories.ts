@@ -1,5 +1,5 @@
 /**
- * The weekly advisory check (FR-23, task 1.1.4; Governance: vulnerability intake).
+ * The daily advisory check (FR-23, task 1.1.4; Governance: vulnerability intake).
  *
  * Reads the report `npm audit --json` writes, lists the known flaws in the
  * pinned dependencies, and gives each critical one a deadline 72 hours after it
@@ -91,7 +91,7 @@ export function issueBody(advisory: Advisory, foundAt: Date): string {
     "",
     `- Package: \`${advisory.package}\``,
     `- Advisory: ${advisory.url}`,
-    `- Found by the weekly check: ${utc(foundAt)}`,
+    `- Found by the daily check: ${utc(foundAt)}`,
     `- **Patch by: ${utc(patchDeadline(foundAt))}** (${CRITICAL_PATCH_WINDOW_HOURS} hours, FR-23)`,
     `- Fix available from npm: ${advisory.fixAvailable ? "yes" : "no"}`,
     "",
@@ -112,7 +112,7 @@ export function renderAdvisoryReport(advisories: readonly Advisory[], checkedAt:
   lines.push(`${advisories.length} known: ${counts.join(", ")}.`, "");
   lines.push("| Severity | Package | Advisory | Fix available | Patch by |", "|---|---|---|---|---|");
   for (const item of advisories) {
-    const deadline = item.severity === "critical" ? utc(patchDeadline(checkedAt)) : "Next weekly check";
+    const deadline = item.severity === "critical" ? utc(patchDeadline(checkedAt)) : "Next daily check";
     lines.push(
       `| ${item.severity} | ${item.package} | [${item.id}](${item.url}) ${item.title} | ${item.fixAvailable ? "yes" : "no"} | ${deadline} |`,
     );

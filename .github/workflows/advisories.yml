@@ -1,11 +1,12 @@
 name: Advisory check
 
-# FR-23 and Governance (vulnerability intake): once a week, ask npm for known
+# FR-23 and Governance (vulnerability intake): once a day, ask npm for known
 # flaws in the pinned dependencies. A critical one gets an issue with a 72-hour
 # deadline, and this run fails, which notifies the repository owner.
+# Daily since 2026-12-20, on the project owner's choice. It was weekly before.
 on:
   schedule:
-    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+    - cron: "17 6 * * *" # Every day, 06:17 UTC
   workflow_dispatch:
   # Also runs when the check itself changes, so a broken check cannot merge unseen.
   pull_request:
