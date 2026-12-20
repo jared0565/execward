@@ -7,11 +7,15 @@
  * must carry the test secret. With no secret set, or a short one, everything
  * is refused. It holds no credential but that one, and its database holds
  * only what the tests write.
+ *
+ * And behind one cap (task G.16): it makes only so many sandboxes a day and a
+ * billing cycle, because Cloudflare bills them. See ./sandbox-cap.ts.
  */
 import { CheckRunner, RegistryOnly } from "./check-runner";
 import { codeGateRun, type CodeGateRequest } from "./code-gate-route";
 import harness from "./harness";
 import { labelWriteRun, type LabelWriteRequest } from "./label-write-route";
+import { sandboxCap, type CapDatabase } from "./sandbox-cap";
 import { d1QuotaStore, type StateDatabase } from "../../src/storage/d1-stores";
 
 // The Durable Object class the container is bound to (wrangler.deployed.jsonc), and the
@@ -70,6 +74,14 @@ export default {
       }
       return Response.json(await labelWriteRun(body, d1QuotaStore(env.DB as unknown as StateDatabase)));
     }
-    return harness.fetch(request, env);
+    // Task G.16: every sandbox this Worker makes is counted first, and none is made past the cap.
+    const cap = sandboxCap(env.DB as unknown as CapDatabase, () => new Date());
+    if (new URL(request.url).pathname === "/sandbox-count") {
+      if (request.method !== "GET") return new Response("not found", { status: 404 });
+      return cap.countResponse();
+    }
+    // Everything else reaches the loader only through the cap. The routes above use no loader.
+    // A request during which a sandbox was refused is answered with that, whatever it would have said.
+    return cap.serve(env.LOADER, (capped) => harness.fetch(request, { ...env, LOADER: capped }));
   },
 };

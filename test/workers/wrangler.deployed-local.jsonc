@@ -1,0 +1,15 @@
+// The test Worker's deployed entry point (deployed.ts), run in the local Workers runtime
+// by test/sandbox-cap-worker.test.ts, so its gate and its cap on sandboxes have a local test.
+// Never deployed: the configuration that is deployed is wrangler.deployed.jsonc.
+// It has no container and no test secret: the test passes a made-up secret when it starts.
+{
+	"name": "execward-test-local",
+	"main": "deployed.ts",
+	"compatibility_date": "2026-11-13",
+	"send_metrics": false,
+	"worker_loaders": [{ "binding": "LOADER" }],
+	// A local database only. The id is a placeholder; nothing here is ever deployed.
+	"d1_databases": [
+		{ "binding": "DB", "database_name": "execward-test", "database_id": "00000000-0000-0000-0000-000000000000" }
+	]
+}
