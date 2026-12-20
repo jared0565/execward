@@ -95,9 +95,10 @@ The two broken copies of the standing test were made for the check and deleted.
   happen sooner, and the runtime is started again as before.
 - **It does not stop a loop.** Nothing local does. The test suite's own time limit and
   shutdown do, and the standing test now shows the shutdown.
-- **Windows only.** Not built for Linux or macOS. Nothing was measured there. The
-  standing test has not been run on Linux by hand: its first run there is GitHub's
-  check on this change.
+- **Windows only.** The cap is not built for Linux or macOS, and nothing was measured
+  there by hand. The standing test does run there: it passed on GitHub's Linux in 5.3
+  seconds, in the check on the merged change (2026-12-20). So on Linux too, a looping
+  script got no answer, the shutdown ended it and no runtime process was left.
 - **Not the sandbox's memory limit.** That one is enforced on Cloudflare, per sandbox,
   and is proven only by a run there (task G.18). This cap is 4 GB for a whole process,
   and exists so that a mistake cannot take the machine's memory.

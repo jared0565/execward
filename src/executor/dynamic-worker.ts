@@ -92,6 +92,27 @@ const MAX_QUERY_CHARS = 500;
 
 const TIMED_OUT = Symbol("timed out");
 
+/**
+ * Lets go of something a sandbox handed back, if it carries a disposer.
+ *
+ * The platform lets go of all of it when the request ends in any case; this does it as
+ * soon as the run has ended. A call that has not returned is not stopped by it: it runs
+ * on, can reach nothing because the bridge is closed, and its result is let go of when it
+ * arrives. (From compatibility date 2027-01-12 the platform cancels such a call instead.)
+ *
+ * A failure here changes nothing: the run is over and its outcome is decided.
+ */
+function release(handle: unknown): void {
+  // A call is handed over as something callable, so `typeof` says "function" for it, not "object".
+  if ((typeof handle !== "object" && typeof handle !== "function") || handle === null) return;
+  try {
+    const dispose = (handle as { [Symbol.dispose]?: unknown })[Symbol.dispose];
+    if (typeof dispose === "function") dispose.call(handle);
+  } catch {
+    // Nothing to do with it, and nothing to tell the caller: see above.
+  }
+}
+
 export function dynamicWorkerExecutor(loader: WorkerLoader): Executor {
   return {
     name: "dynamic-worker",
@@ -101,8 +122,12 @@ export function dynamicWorkerExecutor(loader: WorkerLoader): Executor {
 
       const bridge = new HostBridge(request.host, request.limits.maxHostCalls);
       let timer: ReturnType<typeof setTimeout> | undefined;
+      // What the sandbox hands back, kept so that it can be let go of however the run ends.
+      let worker: ReturnType<WorkerLoader["load"]> | undefined;
+      let entrypoint: ReturnType<ReturnType<WorkerLoader["load"]>["getEntrypoint"]> | undefined;
+      let call: Promise<unknown> | undefined;
       try {
-        const worker = loader.load({
+        worker = loader.load({
           compatibilityDate: COMPATIBILITY_DATE,
           compatibilityFlags: SANDBOX_COMPATIBILITY_FLAGS,
           mainModule: RUNNER_MODULE,
@@ -116,7 +141,9 @@ export function dynamicWorkerExecutor(loader: WorkerLoader): Executor {
         const deadline = new Promise<typeof TIMED_OUT>((resolve) => {
           timer = setTimeout(() => resolve(TIMED_OUT), request.limits.wallClockMs);
         });
-        const report = await Promise.race([worker.getEntrypoint("Code").run(bridge, request.limits.maxResultBytes), deadline]);
+        entrypoint = worker.getEntrypoint("Code");
+        call = entrypoint.run(bridge, request.limits.maxResultBytes);
+        const report = await Promise.race([call, deadline]);
 
         if (report === TIMED_OUT) {
           return failed("timeout", `the run did not finish within ${request.limits.wallClockMs} ms`);
@@ -149,6 +176,11 @@ export function dynamicWorkerExecutor(loader: WorkerLoader): Executor {
       } finally {
         if (timer !== undefined) clearTimeout(timer);
         bridge.close();
+        // The sandbox is not used again. Let go of the call, which lets go of its result with it,
+        // and of the sandbox and its entrypoint where the runtime gives those a disposer.
+        release(call);
+        release(entrypoint);
+        release(worker);
         // A call still being checked in the host must not go upstream now.
         await Promise.resolve(request.host.close?.()).catch(() => undefined);
       }
