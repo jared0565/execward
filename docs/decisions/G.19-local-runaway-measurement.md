@@ -4,6 +4,9 @@
 changed as a result: every job on GitHub now has a time limit. What else to build is
 the owner's choice and is not decided here.**
 
+Later the same day the owner chose: a memory cap on Windows and one standing test. That
+is task G.20, `docs/decisions/G.20-local-memory-cap.md`.
+
 ## Why it was measured
 
 Local tests run scripts in the local Workers runtime. That runtime does not enforce
