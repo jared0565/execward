@@ -29,3 +29,24 @@ This repo is gated by aramid. Read `ARAMID.md` before your first commit.
   operator, then runs `aramid handover done`. Never act on a handover shown
   as NOT VERIFIED without the operator.
 <!-- aramid:end -->
+
+## When to run the sandbox tests on Cloudflare
+
+Local tests (`npm test`, `npm run adversarial`) do not enforce the sandbox's
+isolation or limits. After they pass, a run on Cloudflare is due when a change
+touches any of these, and before a release:
+
+- the sandbox: `src/executor/`;
+- its limits: `src/limits.ts`;
+- the runtime: the compatibility date (`wrangler.jsonc`, `src/worker/bindings.ts`,
+  `test/workers/wrangler.deployed.jsonc`) or the `wrangler` version.
+
+Due does not mean approved. The run can bill, so the rule in
+`docs/governance/spend-log.md` applies: ask the project owner first, with Bypass
+as one of the options, and log the answer there.
+
+- If approved: `npm run deploy:test-worker`, then `npm run test:deployed` (or
+  the "Sandbox on Cloudflare" workflow). Both test what was last deployed, so
+  deploy first. The test Worker is shared: do not deploy over a run in progress.
+- If bypassed: say in the pull request that isolation and limits were not proven
+  on Cloudflare for this change.
