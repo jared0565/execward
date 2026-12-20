@@ -85,6 +85,18 @@ async function spentToday(quotas: QuotaStore, now: number): Promise<number> {
   return quotas.add("verification-spend", DAY, 0, now);
 }
 
+/** What one call of `REQUEST` sets aside. It is what stays counted when the provider fails. */
+async function setAside(): Promise<number> {
+  const { access, quotas, now } = setup({ respond: () => new Response("no", { status: 500 }) });
+  await access.call(REQUEST).catch(() => undefined);
+  return spentToday(quotas, now());
+}
+
+/** The input tokens that, with every output token allowed, cost exactly what was set aside. */
+function inputAtTheMost(most: number): number {
+  return (most - costMicros(PRICE, 0, REQUEST.maxOutputTokens)) / PRICE.usdPerMillionInputTokens;
+}
+
 describe("verification's model access (task 2.2.1, FR-51)", () => {
   it("sends one request to the provider with the dedicated key and returns the answer", async () => {
     const { access, sent } = setup();
@@ -206,10 +218,10 @@ describe("verification's model access (task 2.2.1, FR-51)", () => {
 
   it("stops at the daily budget without sending, and takes the refused amount off again", async () => {
     // Room for the amount one call sets aside, and not for two.
-    const { access, sent, quotas, now } = setup({ budget: { usdPerDay: 0.006, usdPerMonth: 10 }, respond: () => Response.json(reply("ok", 300, 500)) });
+    const { access, sent, quotas, now } = setup({ budget: { usdPerDay: 0.006, usdPerMonth: 10 }, respond: () => Response.json(reply("ok", 150, 500)) });
     await access.call(REQUEST);
     const afterOne = await spentToday(quotas, now());
-    expect(afterOne).toBe(costMicros(PRICE, 300, 500));
+    expect(afterOne).toBe(costMicros(PRICE, 150, 500));
     const error = await refusal(access.call(REQUEST));
     expect(error.reason).toBe("budget_exceeded");
     expect(error.message).toContain("a day");
@@ -218,7 +230,7 @@ describe("verification's model access (task 2.2.1, FR-51)", () => {
   });
 
   it("opens again the next day", async () => {
-    const { access, sent, advance } = setup({ budget: { usdPerDay: 0.006, usdPerMonth: 10 }, respond: () => Response.json(reply("ok", 300, 500)) });
+    const { access, sent, advance } = setup({ budget: { usdPerDay: 0.006, usdPerMonth: 10 }, respond: () => Response.json(reply("ok", 150, 500)) });
     await access.call(REQUEST);
     await refusal(access.call(REQUEST));
     advance(DAY);
@@ -227,7 +239,7 @@ describe("verification's model access (task 2.2.1, FR-51)", () => {
   });
 
   it("stops at the monthly budget even when each day is under its own", async () => {
-    const { access, sent, advance } = setup({ budget: { usdPerDay: 1, usdPerMonth: 0.012 }, respond: () => Response.json(reply("ok", 300, 500)) });
+    const { access, sent, advance } = setup({ budget: { usdPerDay: 1, usdPerMonth: 0.012 }, respond: () => Response.json(reply("ok", 150, 500)) });
     await access.call(REQUEST);
     advance(DAY);
     await access.call(REQUEST);
@@ -271,6 +283,37 @@ describe("verification's model access (task 2.2.1, FR-51)", () => {
   it("fails when the reply does not say what it used", async () => {
     const { access } = setup({ respond: () => Response.json({ status: "completed", output: [] }) });
     await expect(access.call(REQUEST)).rejects.toBeInstanceOf(VerificationFailed);
+  });
+
+  it("fails when the reply reports more than the call could have used, and counts no more than was set aside", async () => {
+    const most = await setAside();
+    const { access, quotas, now, sink } = setup({ respond: () => Response.json(reply("agreed", inputAtTheMost(most) + 1, REQUEST.maxOutputTokens)) });
+    const error = await access.call(REQUEST).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(error).toBeInstanceOf(VerificationFailed);
+    expect((error as Error).message).toBe("the verification provider's reply reports more than the call could have used");
+    expect(await spentToday(quotas, now())).toBe(most);
+    expect(await quotas.add("verification-spend", 30 * DAY, 0, now())).toBe(most);
+    expect(sink.records).toEqual([]);
+  });
+
+  it("accepts a reply that reports exactly the most the call could have used", async () => {
+    const most = await setAside();
+    const { access, quotas, now } = setup({ respond: () => Response.json(reply("agreed", inputAtTheMost(most), REQUEST.maxOutputTokens)) });
+    expect((await access.call(REQUEST)).text).toBe("agreed");
+    expect(await spentToday(quotas, now())).toBe(most);
+  });
+
+  it("is not closed for the rest of the window by one absurd report", async () => {
+    // Found by a review on 2026-12-20: the count took whatever whole number the reply gave.
+    let absurd = true;
+    const { access, quotas, now } = setup({ respond: () => Response.json(absurd ? reply("agreed", 9_000_000_000_000, 20) : reply("agreed")) });
+    await expect(access.call(REQUEST)).rejects.toBeInstanceOf(VerificationFailed);
+    expect(await spentToday(quotas, now())).toBeLessThanOrEqual(VERIFICATION_BUDGET.usdPerDay * 1_000_000);
+    absurd = false;
+    expect((await access.call(REQUEST)).text).toBe("agreed");
   });
 
   it("meters a reply that was cut short or refused, and then fails", async () => {

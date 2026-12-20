@@ -11,7 +11,8 @@
  *     the provider's route is approved for;
  *   - the budget (FR-27): a cap a day and a cap a month for the whole
  *     installation, counted apart from every other cap. The most a call could
- *     cost is set aside before it is sent, so the cap cannot be passed;
+ *     cost is set aside before it is sent, and a reply that reports more than
+ *     that is not believed, so the cap cannot be passed;
  *   - the metering: each call writes its own record, with the token counts the
  *     provider reported. These are not the token meter's estimates of what the
  *     working model saved (src/meter/meter.ts); the two never share a record.
@@ -401,8 +402,12 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
       const outputTokens = usage?.output_tokens;
       if (!isCount(inputTokens) || !isCount(outputTokens)) throw new VerificationFailed("the verification provider's reply does not say what it used");
 
-      // Replace what was set aside with what was used. If that fails, the larger amount stays counted.
       const usdMicros = costMicros(price, inputTokens, outputTokens);
+      // A reply cannot have used more than was set aside for it. One that says so is not believed: the
+      // amount set aside stays counted, so one absurd figure cannot put the count over the cap.
+      if (usdMicros > most) throw new VerificationFailed("the verification provider's reply reports more than the call could have used");
+
+      // Replace what was set aside with what was used. If that fails, the larger amount stays counted.
       try {
         await deps.quotas.add(SPEND_KEY, DAY, usdMicros - most, now);
         await deps.quotas.add(SPEND_KEY, MONTH, usdMicros - most, now);
