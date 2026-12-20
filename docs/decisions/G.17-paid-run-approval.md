@@ -1,7 +1,8 @@
 # Task G.17: no command reaches the test Worker on Cloudflare without the owner's approval
 
-**Status: built on 2026-12-20. The two repository secrets on GitHub are deleted after
-this is merged, and that is entered in the spend log when it is done.**
+**Status: done on 2026-12-20. The two repository secrets on GitHub were deleted at
+08:47 UTC, after this was merged; the list of secrets then read empty. The owner's own
+copies of the address and the secret, on their machine, were not touched.**
 
 ## What was wrong
 

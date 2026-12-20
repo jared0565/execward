@@ -54,6 +54,8 @@ beforeAll(async () => {
     ...Object.fromEntries(Object.entries(REACH_CLOUDFLARE).map(([name, command]) => [name, [command]])),
     "eval: direct arm, plan only": ["npx tsx scripts/eval-suite.ts --cap 0.01 --arm direct --dry-run"],
     "eval: code arm, plan only": ["npx tsx scripts/eval-suite.ts --cap 0.01 --arm code --dry-run"],
+    "the sandbox part": ["npm run test:deployed:sandbox"],
+    "the whole suite": ["npm run test:deployed"],
     "latency: usual size, approved": ["npx tsx scripts/measure-latency.ts", { [APPROVAL_VARIABLE]: `${TODAY} a made-up approval for this test` }],
     "latency: small, approved": ["npx tsx scripts/measure-latency.ts 5", { [APPROVAL_VARIABLE]: `${TODAY} a made-up approval for this test` }],
   };
@@ -76,6 +78,20 @@ describe("a command that reaches the test Worker on Cloudflare", () => {
   it.each(Object.keys(REACH_CLOUDFLARE))("%s: refuses before it reaches anything", (name) => {
     // Had it gone on, it would have met the address where nothing listens, or the missing model key.
     expect(ended[name]!.output).not.toMatch(/fetch failed|ECONNREFUSED|is not set|Missing|answered \d/i);
+  });
+});
+
+describe("the two sizes of a run of the deployed tests", () => {
+  it("the sandbox part says it is the smaller one, and refuses without the approval like the rest", () => {
+    const { code, output } = ended["the sandbox part"]!;
+    expect(output).toContain("Not started. The sandbox part of the deployed tests would make about 65 sandboxes on Cloudflare.");
+    expect(code).toBe(1);
+  });
+
+  it("the whole suite says it is the larger one", () => {
+    const { code, output } = ended["the whole suite"]!;
+    expect(output).toContain("Not started. The deployed tests would make about 100 sandboxes on Cloudflare.");
+    expect(code).toBe(1);
   });
 });
 

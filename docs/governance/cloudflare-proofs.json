@@ -1,0 +1,23 @@
+{
+  "about": "The runs of the sandbox tests on Cloudflare that are on record, oldest first, and the runs that are owed. `npm run cloudflare:due` reads it. The rule is in CLAUDE.md, under \"When to run the sandbox tests on Cloudflare\". Add a proof after every approved run, with the lines the command printed. A run the owner puts off goes under \"owed\", and comes out when it is made.",
+  "proofs": [
+    {
+      "at": "2026-11-30T14:42:56Z",
+      "commit": "a616aad7f28956a4c2e5cc0e3763dc54191fd6b1",
+      "commitInferred": true,
+      "scope": "whole",
+      "result": "passed",
+      "sandboxes": null,
+      "approval": "None. GitHub started it by itself, on a push to main. Nobody was asked.",
+      "note": "The last of the 238 runs that GitHub started by itself. It ran against the test Worker as deployed at 12:37 UTC that day. That deploy was made from the branch that was merged eight minutes later as a616aad, so a616aad is taken as the code that was proven; nothing recorded it at the time. Nothing counted the sandboxes."
+    }
+  ],
+  "owed": [
+    {
+      "since": "2026-12-20",
+      "why": "Pull request 173 changed the wrangler and workerd versions. To be asked again before the kill switch is cleared, and made as one run with whatever else is due by then.",
+      "answer": "Defer",
+      "words": "Wait for the kill switch (Recommended)"
+    }
+  ]
+}

@@ -20,11 +20,20 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The whole history: the Cloudflare check below compares this commit with the one last proven.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+      # A version tag is one of the three points where the whole suite must have passed on
+      # Cloudflare on the code as it stands, with no run owed (CLAUDE.md, "When to run the
+      # sandbox tests on Cloudflare"). This reads the record in the repository. It runs
+      # nothing on Cloudflare: GitHub holds no means to.
+      - name: The sandbox is proven on Cloudflare for this code
+        run: npm run cloudflare:due -- --required
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test

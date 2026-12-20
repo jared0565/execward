@@ -18,6 +18,8 @@
     "build:worker": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
     "deploy:test-worker": "wrangler deploy -c test/workers/wrangler.deployed.jsonc",
     "test:deployed": "vitest run --config vitest.deployed.config.ts",
+    "test:deployed:sandbox": "vitest run --config vitest.deployed.config.ts test/deployed/sandbox.deployed.ts test/deployed/adversarial.deployed.ts",
+    "cloudflare:due": "tsx scripts/cloudflare-due.ts",
     "measure:latency": "tsx scripts/measure-latency.ts",
     "check:deployed": "tsx scripts/check-deployed.ts",
     "audit:export": "tsx scripts/export-audit.ts",

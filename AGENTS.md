@@ -32,21 +32,48 @@ This repo is gated by aramid. Read `ARAMID.md` before your first commit.
 
 ## When to run the sandbox tests on Cloudflare
 
-Local tests (`npm test`, `npm run adversarial`) do not enforce the sandbox's
-isolation or limits. After they pass, a run on Cloudflare is due when a change
-touches any of these, and before a release:
+Local tests (`npm test`) do not enforce the sandbox's isolation or limits. A run
+on Cloudflare proves them, and Cloudflare bills it. `npm run cloudflare:due` says
+whether a run is due, and why. It reads the record of the last proof,
+`docs/governance/cloudflare-proofs.json`, and costs nothing. Run it before you
+open a pull request.
 
-- the sandbox: `src/executor/`;
-- its limits: `src/limits.ts`;
-- the runtime: the compatibility date (`wrangler.jsonc`, `src/worker/bindings.ts`,
-  `test/workers/wrangler.deployed.jsonc`) or the `wrangler` version.
+A run is due when, since the last proof, a change touched any of these:
+
+- the sandbox and what it loads: `src/executor/`, `src/executor.ts`,
+  `src/contracts/sandbox-api.ts`, `src/limits.ts`;
+- the runtime: the compatibility date (`src/worker/bindings.ts`, `wrangler.jsonc`),
+  or the resolved version of `wrangler`, `workerd` or `miniflare`;
+- how production builds the sandbox: `src/mcp/production.ts`;
+- the proof itself: `test/workers/`, `test/deployed/`.
+
+It is also due once the last proof is more than 30 days old and the product's
+code (`src/`) has changed since: Cloudflare changes its runtime without any
+change here.
 
 Due does not mean approved. The run can bill, so the rule in
-`docs/governance/spend-log.md` applies: ask the project owner first, with Bypass
-as one of the options, and log the answer there.
+`docs/governance/spend-log.md` applies: ask the project owner first, and log the
+answer there. Offer these four answers:
 
-- If approved: `npm run deploy:test-worker`, then `npm run test:deployed` (or
-  the "Sandbox on Cloudflare" workflow). Both test what was last deployed, so
-  deploy first. The test Worker is shared: do not deploy over a run in progress.
-- If bypassed: say in the pull request that isolation and limits were not proven
-  on Cloudflare for this change.
+- **Run**: deploy the test Worker and run the sandbox part now.
+- **Bypass**: skip the run and carry on. Nothing is spent and nothing is owed.
+  Say in the pull request that isolation and limits were not proven on Cloudflare
+  for this change.
+- **Defer**: merge now. The run stays owed, under `owed` in the record, until it
+  is made.
+- **Hold**: do not merge until a run has passed.
+
+At three points a run must have passed, and Bypass and Defer are not offered: a
+phase's exit, before the first real client data (task G.7), and before a version
+tag. There the whole suite runs, and every owed run comes due.
+
+To run, once approved:
+
+1. `npm run deploy:test-worker`. The tests run against what was last deployed.
+   The test Worker is shared: do not deploy over a run in progress.
+2. `EXECWARD_PAID_RUN_APPROVAL="<today's date in UTC> <the owner's answer>" npm run test:deployed:sandbox`
+   for the sandbox part, about 65 sandboxes; `npm run test:deployed` for the
+   whole suite, about 100. Neither starts without the approval, or when the test
+   Worker's cap (300 sandboxes a day, 500 a billing cycle) has too little left.
+3. Enter the run in `docs/governance/spend-log.md`, with the lines the command
+   printed, and add it to `docs/governance/cloudflare-proofs.json`.
