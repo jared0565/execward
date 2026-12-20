@@ -19,6 +19,18 @@ export interface Mailer {
   send(email: Email): Promise<void>;
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * How long to wait between reminders about an item of this age: the item's own period for
+ * its first day, and after that a day. An item left open for a month is then written about
+ * some 54 times, where an hourly reminder with no end made 720 (the owner's decision of
+ * 2026-12-19, after one item had sent a reminder every hour for nineteen days).
+ */
+function reminderPeriod(every: number, age: number): number {
+  return age > DAY ? Math.max(every, DAY) : every;
+}
+
 export const URGENT_SUBJECT = "ExecWard: an item needs your review now";
 export const DIGEST_SUBJECT = "ExecWard: items are waiting for your review";
 
@@ -59,6 +71,7 @@ export interface Notifier {
   /**
    * Run every few minutes with the open items. Sends again for each item whose
    * trigger asks for reminders and whose last email is old enough. Returns how many were sent.
+   * Reminders come at the trigger's own period for an item's first day, then once a day.
    * With `firstOnly`, an item still gets its first email and no reminder is repeated.
    */
   remind(open: readonly EscalationItem[], now: number, options?: { readonly firstOnly?: boolean }): Promise<number>;
@@ -81,15 +94,16 @@ export function notifier(deps: NotifierDeps): Notifier {
         // Only urgent items are written about one by one; the rest are in the daily digest already.
         if (item.status !== "open" || !item.urgent) continue;
         const age = now - item.createdAt;
+        const period = every === null ? null : reminderPeriod(every, age);
         // An urgent item with no reminder period (a tier-2 action) still gets its first email, once.
         // It used to get none at all on a timer: it is not in the digest either.
         const due =
           deps.tickMs === undefined
-            ? every === null || !repeats
+            ? period === null || !repeats
               ? !lastSent.has(item.id)
-              : now - (lastSent.get(item.id) ?? item.createdAt) >= every
+              : now - (lastSent.get(item.id) ?? item.createdAt) >= period
             : // The first run after the item appeared is its first email; after that, once per period.
-              (age >= 0 && age < deps.tickMs) || (repeats && every !== null && age >= every && Math.floor(age / every) !== Math.floor((age - deps.tickMs) / every));
+              (age >= 0 && age < deps.tickMs) || (repeats && period !== null && age >= period && Math.floor(age / period) !== Math.floor((age - deps.tickMs) / period));
         if (!due) continue;
         await deps.mailer.send(urgentEmail(deps.baseUrl));
         lastSent.set(item.id, now);

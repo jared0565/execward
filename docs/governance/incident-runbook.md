@@ -128,8 +128,9 @@ Add an adversarial test for the way in, so the same route fails the suite from n
   one is a function, with no command to run it yet.
 - The alerts of task 3.1.10 (policy denials, quota hits, circuit-breaker trips,
   definition changes, sandbox faults) are not built. What exists: a security exception
-  raises an urgent queue item, and a link-only email is sent within five minutes and
-  then every hour; other items go in a daily digest. Anything that raises no queue item
+  raises an urgent queue item, and a link-only email is sent within five minutes, then
+  every hour for a day and once a day after that (none is repeated while the kill
+  switch is set); other items go in a daily digest. Anything that raises no queue item
   is found only by reading the log or by being told.
 - Deletion is held only by the kill switch (step 3.1). There is no way to hold deletion
   while letting runs go on.
