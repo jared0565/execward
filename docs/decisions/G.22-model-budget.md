@@ -138,9 +138,10 @@ own; with the same spent ledger, all 17 pass.
   task on two models, a hundred times under that figure when last run.
 - **Two scripts started in the same instant** could both read the ledger before either
   wrote. Each is asked for one at a time, so nothing was built against it.
-- **The reviewer on production is not in this ledger.** It keeps its own caps in code, $1
-  a day and $10 a month (`VERIFICATION_BUDGET` in `src/limits.ts`), and its use is read
-  from production's own counters.
+- **The reviewer on production is not in this ledger.** It keeps its own caps in code
+  (`VERIFICATION_BUDGET` in `src/limits.ts`: $1 a day and $10 a month when this was
+  written, lowered the same day by task G.23), and its use is read from production's own
+  counters.
 - **Spend outside this repository's scripts** is not in it either: the sessions that do
   the work, and aramid's own model review.
 

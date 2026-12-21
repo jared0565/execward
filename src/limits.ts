@@ -78,11 +78,17 @@ export const RETENTION = {
 
 /**
  * Spend on verification's own model calls, for the whole installation (FR-51).
- * The owner's decision of 2026-11-25. Enforced in src/verify/model-access.ts.
+ * The owner's decision of 2026-12-20 (task G.23): 10 cents a day and $1 a month. From
+ * 2026-11-25 until then it was $1 a day and $10 a month; use on record was about one
+ * cent a month. Enforced in src/verify/model-access.ts.
+ *
+ * A day's figure must stay above the most one call can set aside, about 3.4 cents on
+ * the model in use: under that, the largest call would be refused every day. A test
+ * holds this.
  */
 export const VERIFICATION_BUDGET = {
-  usdPerDay: 1,
-  usdPerMonth: 10,
+  usdPerDay: 0.1,
+  usdPerMonth: 1,
 } as const;
 
 /** Spend caps on the platform itself. Model spend is capped separately, above. */
