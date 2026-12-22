@@ -33,7 +33,9 @@ read, and counts none.
 - `scripts/adversarial-report.ts` and `scripts/advisory-issues.ts` hold what two commands
   do with a result, so that a bad result can be tested without a broken suite and without
   filing an issue. The adversarial suite's report is the same as before, byte for byte. A
-  run in which no case ran is no longer a pass.
+  run in which no case ran is no longer a pass. The advisory workflow also runs on a pull
+  request that changes the new file, and a test keeps its list in step with what the check
+  loads.
 
 ## What was checked
 

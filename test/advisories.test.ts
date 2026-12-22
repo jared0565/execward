@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CRITICAL_PATCH_WINDOW_HOURS,
@@ -138,6 +139,16 @@ describe("the workflow (task 1.1.4)", () => {
     expect(workflow).toContain("npm ci");
     expect(workflow).toContain("npm audit --json > audit.json || true");
     expect(workflow).toContain("npx tsx scripts/advisory-check.ts audit.json");
+  });
+
+  it("runs on a pull request that changes any file the check loads (task G.26)", () => {
+    const loads = (file: string): string[] => {
+      const next = [...readFileSync(file, "utf8").matchAll(/from "(\.[^"]+)"/g)].map((match) => `${join(dirname(file), match[1] as string).replaceAll("\\", "/")}.ts`);
+      return [file, ...next.flatMap(loads)];
+    };
+    const files = loads("scripts/advisory-check.ts");
+    expect(files.length).toBeGreaterThan(2);
+    for (const file of files) expect(workflow, file).toContain(`- "${file}"`);
   });
 
   it("can open issues and nothing more", () => {
