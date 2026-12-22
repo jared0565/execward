@@ -79,6 +79,17 @@ describe("parseNpmAudit", () => {
     expect(() => parseNpmAudit("")).toThrow("not a JSON object");
   });
 
+  it("throws when npm counts a flaw that the list does not show, so a changed format is not read as clean (task G.26)", () => {
+    const counted = (vulnerabilities: unknown, counts: unknown) => () => parseNpmAudit({ auditReportVersion: 3, vulnerabilities, metadata: { vulnerabilities: counts } });
+    // Entries of a shape this does not know: no `via`, and one with no address.
+    expect(counted({ "left-pad": { severity: "critical", advisories: ["GHSA-aaaa"] } }, { critical: 1, total: 1 })).toThrow("npm counts 1");
+    expect(counted({ "left-pad": { severity: "low", via: [{ title: "A flaw", severity: "low" }] } }, { critical: 0, total: 1 })).toThrow("npm counts 1");
+    // One that can be read must not hide a critical one that cannot.
+    const readable = { name: "slowlib", via: [{ name: "slowlib", title: "Slow", url: "https://github.com/advisories/GHSA-dddd", severity: "low" }] };
+    expect(counted({ slowlib: readable, "left-pad": { severity: "critical" } }, { critical: 1, low: 1, total: 2 })).toThrow("1 of them critical");
+    expect(counted({}, undefined)).toThrow("does not say how many");
+  });
+
   it("treats an unknown severity as critical", () => {
     const report = audit();
     const entry = (report.vulnerabilities as Record<string, { via: Record<string, unknown>[] }>).slowlib;
