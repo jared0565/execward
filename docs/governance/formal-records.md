@@ -11,17 +11,23 @@ This is not a certificate. The PRD says: "Choosing Formal does not make the syst
 42001 certified. It switches on the records such an audit is likely to ask for." Its list
 came from ISO's public summary and has not been checked against the standard itself.
 
-## What only the owner can decide
+## What the owner has decided
+
+Each by option question, on 2026-12-22.
+
+| Question | The owner's answer |
+|---|---|
+| Who does the internal audit, since nobody can independently audit their own work | "You, with my help (Recommended)". A working session gathers the evidence and writes the report. The owner reads it, decides on each finding and signs it. The report says that it is not independent |
+| When the next incident drill and the first audit are | "Late February (Recommended)". Both in the last week of February 2027, then every quarter |
+| Whether to name a stand-in for when the owner cannot be reached | "None for now (Recommended)". There is none, and the owner accepts that while they are the only user. It is to be settled before the first paying client (task G.31) |
+
+## What only the owner can still decide
 
 | # | Question | What this draft assumes until then |
 |---|---|---|
 | 1 | Approve, change or reject the policy in Part 1 | Not in force |
 | 2 | The business's name | **[your business name]** |
-| 3 | Name a stand-in for when the owner cannot be reached, or accept that there is none | None |
-| 4 | Who does the internal audit. Nobody can independently audit their own work | The owner, with a working session gathering the evidence, and the report says that it is not independent |
-| 5 | How often, and when the first one is | Every quarter, the first by the end of February 2027 |
-| 6 | When the next incident drill is. The runbook says by the end of February 2027. The first drill's own record says it "should be planned now, not left to February" | By the end of February 2027 |
-| 7 | Whether to check this file against the text of ISO/IEC 42001 | Not before a client asks for it |
+| 3 | Whether to check this file against the text of ISO/IEC 42001 | Not before a client asks for it |
 
 ## Part 1: AI policy
 
@@ -64,7 +70,7 @@ or that a person has looked at each run.
 | The client | Is told how AI is used, and may refuse or limit it, by asking the owner | Sign in. A page of their own is not built (task G.13) |
 
 **The weakness.** One person holds every role that decides, and nobody checks them. There is
-no stand-in. If the owner cannot be reached, the system stays safe rather than useful: what
+no stand-in, which the owner accepts for now (task G.31). If the owner cannot be reached, the system stays safe rather than useful: what
 waits for an answer lapses to its safe option, and a project paused by a security failure
 stays paused.
 
@@ -87,15 +93,16 @@ No target here is new. The first ten were set by the owner on 2026-11-22 and 202
 | Net token saving | Above zero on tool-heavy tasks | None for tool-heavy runs. Production has shown it only for two runs that used no tool, 2026-11-25: below zero |
 | A critical advisory is patched | Within 72 hours | **Missed** the one time it came up: nine days late, on 2026-12-19. The check has run daily since 2026-12-20 |
 | The risk register is re-scored | Every month, signed | December is signed (2026-12-20). Next due by 2027-01-26 |
-| An incident drill is held | Every quarter, with a report | One, partial, on 2026-11-24. For the next, see question 6 |
+| An incident drill is held | Every quarter, with a report | One, partial, on 2026-11-24. The next is in the last week of February 2027 |
 | Cloudflare's bill | The $5 a month plan and nothing more | **Not met** in the cycle to 2026-12-18: $40.39 for sandboxes on top, as the owner reported it. Next invoice 2027-01-19 |
 | Paid runs without approval | Zero | **Not met** before 2026-12-19: 238 test runs on GitHub, and the reviewer's daily check. None found since |
 
 ## Part 4: Internal audit plan
 
 **Purpose.** To find out, from evidence and not from memory, whether Part 1 is still true.
-**When.** Every quarter, in the same week as the incident drill (proposed). **Who.** See
-question 4. **How long.** Not known until the first one is done.
+**When.** Every quarter, in the same week as the incident drill, the first in the last week
+of February 2027. **Who.** The owner. A working session gathers the evidence and writes the
+report. **How long.** Not known until the first one is done.
 
 | # | What is checked | Evidence | It fails when |
 |---|---|---|---|
@@ -116,7 +123,8 @@ question 4. **How long.** Not known until the first one is done.
 Reads of production are free. Nothing in the plan needs a paid run.
 
 **Report.** One file for each audit under `docs/governance/audits/`, named by its date: who
-did it, what was looked at, what was found, and what could not be checked. **A finding**
+did it, what was looked at, what was found, what could not be checked, and that it is not
+independent. The owner signs it. **A finding**
 becomes a task in `TASKS.md`. The owner decides what is done about it, and the next audit
 starts with the last one's findings.
 

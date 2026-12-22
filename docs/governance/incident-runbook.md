@@ -122,8 +122,9 @@ Add an adversarial test for the way in, so the same route fails the suite from n
   and `npm run audit:export -- --check FILE` checks a copy again. It writes to the
   owner's computer; the copy kept somewhere else is still made by hand.
 - The first drill was held on 2026-11-24 and covered steps 1, 3 and 6 only. See
-  docs/governance/drills/2026-11-24-first-drill.md. Next drill due by the end of
-  February 2027.
+  docs/governance/drills/2026-11-24-first-drill.md. The next drill is in the
+  last week of February 2027 (the owner's decision, 2026-12-22). Stopping a script that is
+  running cannot be rehearsed while the kill switch is set.
 - A daily backup of production now runs (task 1.4.5) and is kept seven days.
   `npm run restore:drill` shows that one can be restored, into a scratch database. There is no
   command that restores production itself.

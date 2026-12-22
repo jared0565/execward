@@ -68,3 +68,7 @@ a credential revocation and a draft notice.
 Added 2026-11-27: the `code` tool has been served in production since later on
 2026-11-24, so the "sooner" condition is met. The next drill should be planned now, not
 left to February.
+
+**Decided 2026-12-22** by the project owner, by option question: "Late February
+(Recommended)". The next drill is in the last week of February 2027, in the same week as the
+first internal audit (`docs/governance/formal-records.md`).
