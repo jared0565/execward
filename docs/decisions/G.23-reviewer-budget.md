@@ -146,7 +146,9 @@ length is mostly that of its longest file. The setting applies on GitHub's machi
   started. Nothing shows whether one was running at either failure.
 - **What a commit starts.** The two gates that failed began 10 and 21 seconds after a
   commit, whose hooks score the commit and refresh the code graph. The gate that passed
-  followed no commit. Whether those hooks were still working was not seen.
+  followed no commit. Less likely than it looks: watched after a later commit the same
+  day, the hooks were done in about six seconds, and nothing of theirs started in the
+  half minute after.
 - **The local runtime reloading** because a file in the repository changed while the gate
   ran, for the second failure.
 
