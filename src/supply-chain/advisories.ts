@@ -36,7 +36,8 @@ function isSeverity(value: unknown): value is Severity {
  * Advisories in an `npm audit --json` report, worst first.
  *
  * Throws when the report is not one: an audit that failed (no network, a
- * registry error) must never be read as "no advisories".
+ * registry error) must never be read as "no advisories". Nor must one whose entries
+ * this cannot read, so npm's own count is held against what was found.
  */
 export function parseNpmAudit(report: unknown): Advisory[] {
   if (!isRecord(report)) throw new Error("the audit report is not a JSON object");
@@ -62,6 +63,13 @@ export function parseNpmAudit(report: unknown): Advisory[] {
         fixAvailable: entry.fixAvailable !== false,
       });
     }
+  }
+  const counts = report.metadata.vulnerabilities;
+  if (!isRecord(counts) || typeof counts.total !== "number") throw new Error("the audit report does not say how many flaws npm counts");
+  const critical = typeof counts.critical === "number" ? counts.critical : 0;
+  const criticalFound = [...found.values()].some((item) => item.severity === "critical");
+  if ((counts.total > 0 && found.size === 0) || (critical > 0 && !criticalFound)) {
+    throw new Error(`npm counts ${counts.total} package(s) with a flaw, ${critical} of them critical, and the report's list does not show them`);
   }
   return [...found.values()].sort(
     (a, b) =>

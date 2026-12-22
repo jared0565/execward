@@ -13,12 +13,11 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import {
-  issueBody,
-  issueTitle,
   parseNpmAudit,
   renderAdvisoryReport,
   type Advisory,
 } from "../src/supply-chain/advisories";
+import { fileIssues } from "./advisory-issues";
 
 const path = process.argv[2];
 if (!path) {
@@ -43,19 +42,7 @@ if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMM
 const critical = advisories.filter((item) => item.severity === "critical");
 
 if (process.env.FILE_ISSUES === "true") {
-  for (const advisory of critical) {
-    const title = issueTitle(advisory);
-    const existing = JSON.parse(
-      execFileSync("gh", ["issue", "list", "--state", "all", "--search", `"${title}" in:title`, "--json", "title"], {
-        encoding: "utf8",
-      }),
-    ) as { title: string }[];
-    if (existing.some((issue) => issue.title === title)) {
-      console.log(`Issue already filed: ${title}`);
-      continue;
-    }
-    execFileSync("gh", ["issue", "create", "--title", title, "--body", issueBody(advisory, now)], { stdio: "inherit" });
-  }
+  fileIssues(critical, now, (args) => execFileSync("gh", args, { encoding: "utf8" }), (line) => console.log(line));
 }
 
 if (critical.length > 0) {

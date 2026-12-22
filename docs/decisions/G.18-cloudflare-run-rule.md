@@ -78,6 +78,9 @@ the sandbox itself, 31 sandboxes as measured on 2026-12-22 (put at about 65 unti
   imports and fails if it loads a file the list does not cover. Another fails if the
   rule's words do not name every path on the list, or if `CLAUDE.md` and `AGENTS.md`
   differ.
+- **A moved file counts at both its places**, since 2026-12-22 (task G.26). Git lists it by
+  its new name only, so one moved out of the sandbox's folder would have made no run due.
+  None ever was.
 - **Versions from the lock file.** What was proven is the version that was installed,
   for `wrangler`, `workerd` and `miniflare`, not the range in `package.json`.
 - **Stale needs a change.** After 30 days a run is due only once the product's code

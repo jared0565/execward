@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CRITICAL_PATCH_WINDOW_HOURS,
@@ -79,6 +80,17 @@ describe("parseNpmAudit", () => {
     expect(() => parseNpmAudit("")).toThrow("not a JSON object");
   });
 
+  it("throws when npm counts a flaw that the list does not show, so a changed format is not read as clean (task G.26)", () => {
+    const counted = (vulnerabilities: unknown, counts: unknown) => () => parseNpmAudit({ auditReportVersion: 3, vulnerabilities, metadata: { vulnerabilities: counts } });
+    // Entries of a shape this does not know: no `via`, and one with no address.
+    expect(counted({ "left-pad": { severity: "critical", advisories: ["GHSA-aaaa"] } }, { critical: 1, total: 1 })).toThrow("npm counts 1");
+    expect(counted({ "left-pad": { severity: "low", via: [{ title: "A flaw", severity: "low" }] } }, { critical: 0, total: 1 })).toThrow("npm counts 1");
+    // One that can be read must not hide a critical one that cannot.
+    const readable = { name: "slowlib", via: [{ name: "slowlib", title: "Slow", url: "https://github.com/advisories/GHSA-dddd", severity: "low" }] };
+    expect(counted({ slowlib: readable, "left-pad": { severity: "critical" } }, { critical: 1, low: 1, total: 2 })).toThrow("1 of them critical");
+    expect(counted({}, undefined)).toThrow("does not say how many");
+  });
+
   it("treats an unknown severity as critical", () => {
     const report = audit();
     const entry = (report.vulnerabilities as Record<string, { via: Record<string, unknown>[] }>).slowlib;
@@ -127,6 +139,16 @@ describe("the workflow (task 1.1.4)", () => {
     expect(workflow).toContain("npm ci");
     expect(workflow).toContain("npm audit --json > audit.json || true");
     expect(workflow).toContain("npx tsx scripts/advisory-check.ts audit.json");
+  });
+
+  it("runs on a pull request that changes any file the check loads (task G.26)", () => {
+    const loads = (file: string): string[] => {
+      const next = [...readFileSync(file, "utf8").matchAll(/from "(\.[^"]+)"/g)].map((match) => `${join(dirname(file), match[1] as string).replaceAll("\\", "/")}.ts`);
+      return [file, ...next.flatMap(loads)];
+    };
+    const files = loads("scripts/advisory-check.ts");
+    expect(files.length).toBeGreaterThan(2);
+    for (const file of files) expect(workflow, file).toContain(`- "${file}"`);
   });
 
   it("can open issues and nothing more", () => {

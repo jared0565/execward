@@ -1,11 +1,13 @@
 /**
- * Reads the options of a command that changes production's database, and accepts nothing
- * it does not understand (task G.25).
+ * Reads the options of a command that changes production's database, or that decides
+ * whether something may go ahead, and accepts nothing it does not understand (tasks G.25
+ * and G.26).
  *
- * These commands work on production when no database is named. They used to look each
+ * The first kind work on production when no database is named. They used to look each
  * option up by its word and pass over the rest, so `--database=test`, `--databse test` and
  * a `--database` with nothing after it all meant production. `--reason --yes` took
- * `--yes` as the reason and as the go-ahead.
+ * `--yes` as the reason and as the go-ahead. In the second kind a misspelt option meant
+ * that the check it asks for was not made, and the command passed.
  *
  * The emergency stop does not use this. It must not be refused for a misspelt word, and
  * stopping production by mistake is the safe mistake.

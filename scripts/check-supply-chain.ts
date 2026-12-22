@@ -1,7 +1,8 @@
 /**
  * Supply-chain gate (FR-23, task 1.1.3). Fails when a dependency is not pinned,
  * the lockfile is missing or out of step, or a CI action is not pinned to a
- * commit. With `--sbom <file>` it also checks that SBOM against package.json.
+ * commit. With `--sbom <file>` it also checks that SBOM against package.json. An option
+ * it does not know is a failure: the check that was asked for was not made.
  *
  *   npm run check:supply-chain
  *   npm run check:supply-chain -- --sbom sbom.cdx.json
@@ -15,6 +16,7 @@ import {
   unpinnedDependencies,
   type PackageManifest,
 } from "../src/supply-chain/pins";
+import { BadCommand, commandOptions } from "./command-options";
 
 function readJson(path: string): unknown {
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as unknown) : null;
@@ -36,14 +38,15 @@ for (const file of workflows) {
   }
 }
 
-const sbomFlag = process.argv.indexOf("--sbom");
-const sbomPath = sbomFlag === -1 ? undefined : process.argv[sbomFlag + 1];
-if (sbomFlag !== -1) {
-  if (!sbomPath) {
-    problems.push("--sbom needs a file path");
-  } else {
-    for (const problem of sbomProblems(manifest, readJson(sbomPath))) problems.push(`${sbomPath}: ${problem}`);
-  }
+let sbomPath: string | undefined;
+try {
+  sbomPath = commandOptions(process.argv.slice(2), { values: ["sbom"], flags: [] }).value("sbom");
+} catch (error) {
+  if (!(error instanceof BadCommand)) throw error;
+  problems.push(error.message);
+}
+if (sbomPath !== undefined) {
+  for (const problem of sbomProblems(manifest, readJson(sbomPath))) problems.push(`${sbomPath}: ${problem}`);
 }
 
 if (problems.length > 0) {
