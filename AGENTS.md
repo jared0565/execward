@@ -72,7 +72,7 @@ To run, once approved:
 1. `npm run deploy:test-worker`. The tests run against what was last deployed.
    The test Worker is shared: do not deploy over a run in progress.
 2. `EXECWARD_PAID_RUN_APPROVAL="<today's date in UTC> <the owner's answer>" npm run test:deployed:sandbox`
-   for the sandbox part, about 65 sandboxes; `npm run test:deployed` for the
+   for the sandbox part, about 31 sandboxes; `npm run test:deployed` for the
    whole suite, about 100. Neither starts without the approval, or when the test
    Worker's cap (300 sandboxes a day, 500 a billing cycle) has too little left.
 3. Enter the run in `docs/governance/spend-log.md`, with the lines the command

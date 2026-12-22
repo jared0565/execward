@@ -35,9 +35,13 @@ export type Versions = Partial<Record<(typeof RUNTIME_PACKAGES)[number], string>
 /** Cloudflare changes its runtime without any change here, so a proof does not keep for ever. */
 export const STALE_AFTER_DAYS = 30;
 
-/** About how many sandboxes the sandbox part of the deployed tests makes: two of the eight files. */
-export const SANDBOX_PART_SANDBOXES = 65;
-/** About how many the whole suite makes. */
+/**
+ * How many sandboxes the sandbox part of the deployed tests makes: two of the eight files.
+ * Measured on the run of 2026-12-22. It was put at 65 before, by counting the tests; many
+ * of the adversarial cases are refused before a sandbox is made.
+ */
+export const SANDBOX_PART_SANDBOXES = 31;
+/** About how many the whole suite makes. A count of the test files, not measured, and likely too high. */
 export const WHOLE_SUITE_SANDBOXES = 100;
 
 export interface Proof {

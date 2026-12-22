@@ -1,7 +1,8 @@
 # Task G.21: let go of a sandbox's call when a run ends
 
 **Status: built on 2026-12-20, on the project owner's answer to an option question that
-day: "Yes, release at run's end (Recommended)". Not proven on Cloudflare: see the end.**
+day: "Yes, release at run's end (Recommended)". The sandbox tests passed with it on Cloudflare on
+2026-12-22: see the end.**
 
 ## Why
 
@@ -137,6 +138,11 @@ Run, Bypass, Defer and Hold. The owner chose **"Defer (Recommended)"**:
   after that needs a new token first.
 
 The answer is also in `docs/governance/spend-log.md`. Nothing was spent.
+
+**Made on 2026-12-22**, as one run with the two others owed, on the owner's answer "Run
+(Recommended)": the sandbox part passed on Cloudflare, 18 of 18, with this change in it.
+What it does not show is that a sandbox is ended sooner. See
+`docs/decisions/G.18-cloudflare-run-rule.md`, "The first approved run".
 
 ## Where it lives
 

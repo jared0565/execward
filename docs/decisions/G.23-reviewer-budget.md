@@ -1,8 +1,8 @@
 # Task G.23: lower the cap on what production's reviewer may spend
 
 **Status: built from 2026-12-20 to 2026-12-22, on the project owner's answer to an option
-question: "Lower the reviewer's to $1 a month (Recommended)". Not shown on production,
-and not proven on Cloudflare: see the end.**
+question: "Lower the reviewer's to $1 a month (Recommended)". Not shown on production.
+The sandbox tests passed on Cloudflare on 2026-12-22: see the end.**
 
 ## Why
 
@@ -162,4 +162,8 @@ the sandbox. The rule goes by file, so the owner was asked before merging, and o
 Run, Bypass, Defer and Hold: the owner chose "Defer (Recommended)". The run is owed, on
 record under `owed` in `docs/governance/cloudflare-proofs.json`, to be made as one run
 with the two already owed and asked again before the kill switch is cleared.
-Isolation and limits are not proven on Cloudflare for this change.
+Isolation and limits were not proven on Cloudflare when it was merged.
+
+**The run was made the same day**, 2026-12-22, on the owner's answer "Run (Recommended)": it
+passed, 18 of 18, on code that holds this change. Nothing is owed. See
+`docs/decisions/G.18-cloudflare-run-rule.md`, "The first approved run".

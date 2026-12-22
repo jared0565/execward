@@ -10,26 +10,16 @@
       "sandboxes": null,
       "approval": "None. GitHub started it by itself, on a push to main. Nobody was asked.",
       "note": "The last of the 238 runs that GitHub started by itself. It ran against the test Worker as deployed at 12:37 UTC that day. That deploy was made from the branch that was merged eight minutes later as a616aad, so a616aad is taken as the code that was proven; nothing recorded it at the time. Nothing counted the sandboxes."
+    },
+    {
+      "at": "2026-12-22T07:12:48Z",
+      "commit": "8b6a5c53fd82e857643218a4e640c33bbf14793b",
+      "scope": "sandbox",
+      "result": "passed",
+      "sandboxes": 31,
+      "approval": "2026-12-22 Run (Recommended)",
+      "note": "18 of 18 tests, none skipped. The test Worker was deployed from this commit a minute before (version 37cd38cf). It is the one run for the three that were owed: pull request 173's wrangler and workerd versions, task G.21's change to the executor, and task G.23's to src/limits.ts."
     }
   ],
-  "owed": [
-    {
-      "since": "2026-12-20",
-      "why": "Pull request 173 changed the wrangler and workerd versions. To be asked again before the kill switch is cleared, and made as one run with whatever else is due by then.",
-      "answer": "Defer",
-      "words": "Wait for the kill switch (Recommended)"
-    },
-    {
-      "since": "2026-12-20",
-      "why": "Task G.21 changed the sandbox's code: the executor now lets go of a sandbox's call when a run ends (src/executor/dynamic-worker.ts). Proven in the local runtime only. To be made as one run with the run above, and asked again before the kill switch is cleared. Production runs no scripts while the kill switch is set.",
-      "answer": "Defer",
-      "words": "Defer (Recommended)"
-    },
-    {
-      "since": "2026-12-21",
-      "why": "Task G.23 lowered the cap on what production's reviewer may spend (src/limits.ts, a file the sandbox loads). The two numbers changed are used only by the reviewer's own code, not by the sandbox. To be made as one run with the two above, and asked again before the kill switch is cleared.",
-      "answer": "Defer",
-      "words": "Defer (Recommended)"
-    }
-  ]
+  "owed": []
 }

@@ -94,7 +94,7 @@ describe("a command that reaches the test Worker on Cloudflare", () => {
 describe("the two sizes of a run of the deployed tests", () => {
   it("the sandbox part says it is the smaller one, and refuses without the approval like the rest", () => {
     const { code, output } = ended["the sandbox part"]!;
-    expect(output).toContain("Not started. The sandbox part of the deployed tests would make about 65 sandboxes on Cloudflare.");
+    expect(output).toContain("Not started. The sandbox part of the deployed tests would make about 31 sandboxes on Cloudflare.");
     expect(code).toBe(1);
   });
 
