@@ -31,13 +31,14 @@ import { openAIProvider } from "../src/eval/providers/openai";
 import { openRouterProvider } from "../src/eval/providers/openrouter";
 import type { ModelProvider } from "../src/eval/types";
 import type { CodeToolService } from "../src/service";
+import { paidCommandOptions } from "./command-options";
 import { checkModelBudgetOrExit, startModelSpend } from "./model-budget";
 import { paidRunOrExit } from "./paid-run";
 
 /** The most turns a model gets on one task. Each turn can run one script. */
 const MAX_TURNS = 8;
-const capFlag = process.argv.indexOf("--cap");
-const CAP_USD = capFlag === -1 ? 1 : Number(process.argv[capFlag + 1]);
+const options = paidCommandOptions(process.argv.slice(2), { values: ["cap"], flags: ["direct"] });
+const CAP_USD = Number(options.value("cap") ?? 1);
 if (!(CAP_USD > 0 && CAP_USD <= 1)) throw new Error("the cap must be above 0 and at most 1 dollar");
 // The month's budget for model spend (task G.22), before anything else is asked of this run.
 checkModelBudgetOrExit(CAP_USD);
@@ -53,7 +54,7 @@ function setting(name: string, file: string): string {
 }
 
 // --direct uses each provider's own API. The default goes through OpenRouter, as the baseline did.
-const DIRECT = process.argv.includes("--direct");
+const DIRECT = options.flag("direct");
 for (const key of DIRECT ? ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] : ["OPENROUTER_API_KEY"]) {
   if (!process.env[key]) {
     console.error(`${key} is not set. Nothing was run.`);
