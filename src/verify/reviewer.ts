@@ -16,10 +16,13 @@
  *     asked, and the answer is `failed`.
  *   - It cannot approve a tier-2 action. Its pass there means only that it has
  *     no objection: the answer is `needs_person`, never `passed`.
- *   - It adds no security power. A verdict that cannot be read, a spent budget
- *     or a provider that is down all leave the output `unreviewed`, and the
- *     report says so. A reviewer that could be talked into a pass can only put
- *     back what a missing reviewer would have allowed anyway.
+ *   - A verdict that cannot be read, a spent budget or a provider that is down
+ *     all leave the output `unreviewed`, and the report says so. A result that
+ *     only reads is then handed over: there a reviewer that was talked into a
+ *     pass puts back what a missing one would have allowed anyway. The writes of
+ *     a run that came with criteria are not made (task G.28), so there a pass
+ *     does count. It is still no approval: every fixed check, the limits on
+ *     writes and the owner's approval of tier 2 stand beside it.
  *
  * The output under review may hold text a third party wrote, aimed at the
  * reviewer. It is sent as data inside a marked block, with every angle

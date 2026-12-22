@@ -68,7 +68,8 @@ several hundred reviews a day. This is not measured.
 - What the reviewer may do does not change with the level. It can pass or block,
   never edit. It cannot overrule a fixed check. It cannot approve a tier-2 action
   (one the owner must approve before it is sent). Anything short of a clear verdict
-  leaves the result "unreviewed". These are fixed in code today and stay so.
+  leaves the result "unreviewed", and since 2026-12-22 a run that came with criteria
+  then makes no writes (task G.28). These are fixed in code today and stay so.
 - The run report says which level reviewed a result and which service was asked.
   A subscriber can always see what was, and was not, reviewed.
 - **No silent fall-back.** When a cap or the free allowance is spent, the result

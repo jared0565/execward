@@ -25,6 +25,9 @@ Today a result whose review was refused is marked `unreviewed`, and the run goes
 writes too. No tool that writes can be called on production yet, so it is to be settled
 before one can. `docs/decisions/G.23-reviewer-budget.md` says more.
 
+**Settled later the same day** by the owner: "Only if one was due (Recommended)". See task
+G.28, `docs/decisions/G.28-writes-need-the-review-they-are-due.md`.
+
 ## The one that mattered
 
 An evaluation can be carried on with `--resume`. It adds up what the results file says

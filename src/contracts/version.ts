@@ -2,7 +2,7 @@
  * Version of the five interface contracts (task 0.1.4). Bump the major number for
  * any change that could break a client, a script or a stored policy record.
  */
-export const CONTRACT_VERSION = "1.10.0";
+export const CONTRACT_VERSION = "1.11.0";
 
 /**
  * 1.1.0 (task 1.2.3): the Sandbox API names the language built-ins a script
@@ -42,4 +42,8 @@ export const CONTRACT_VERSION = "1.10.0";
  * a write is undone. Optional, so every stored 1.9.0 record is still valid. A write
  * from a tool whose record has none is not sent; no stored record is for a tool
  * that writes.
+ *
+ * 1.11.0 (task G.28): a new error code, `review_unavailable`. A client that checks
+ * error codes against a fixed list must learn it. It is sent only to a run that
+ * asked for a write, and no tool that writes can be called on production yet.
  */

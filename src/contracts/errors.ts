@@ -88,6 +88,13 @@ export const ERROR_CODES = {
     security: false,
     meaning: "The independent reviewer found that the result does not meet the criteria the caller set.",
   },
+  // Not a security failure: a spent budget or a provider that is down must not close a project
+  // at once. Tried again and again, it counts towards the retry limit, and the owner is told.
+  review_unavailable: {
+    retryable: true,
+    security: false,
+    meaning: "The run asked for writes and came with criteria, and the independent reviewer did not check its result against them. Nothing was written.",
+  },
 } as const satisfies Record<string, ErrorCodeSpec>;
 
 export type ErrorCode = keyof typeof ERROR_CODES;
