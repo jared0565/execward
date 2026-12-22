@@ -147,7 +147,8 @@ export interface CodeToolDeps {
   readonly heldWritesCanBeAsked?: boolean;
   /**
    * The independent reviewer (FR-48). Asked only about a result that passed every
-   * fixed check and came with criteria. Left out, a released result is `unreviewed`.
+   * fixed check and came with criteria. Left out, a released result is `unreviewed`,
+   * and a run that came with criteria writes nothing.
    */
   readonly review?: (input: ReviewInput) => Promise<ReviewVerdict>;
   /**
@@ -155,6 +156,23 @@ export interface CodeToolDeps {
    * saving (task 2.2.5). Failing, it loses the figure and nothing else.
    */
   readonly netSaving?: (entry: NetSavingEntry & { readonly record: MeterRecord }) => Promise<void>;
+}
+
+/** Why a result that was due a review did not get one, for the caller. Fixed words: nothing a provider or a script wrote. */
+function whyUnchecked(reviewed: ReviewVerdict | undefined, reviewer: boolean): string {
+  if (!reviewer) return "none is set up";
+  switch (reviewed?.reason) {
+    case "no_criteria":
+      return "the criteria are blank";
+    case "reviewer_refused":
+      return "its budget is spent or a rule refused the call";
+    case "output_cut":
+      return "the result is too long for it to read whole";
+    case "reviewer_off":
+      return "it is switched off";
+    default:
+      return "it gave no answer that could be used";
+  }
 }
 
 /** What a model is told when a result is held. Fixed words: nothing a script wrote. */
@@ -744,6 +762,19 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
         // refusal, which can repeat a name the script chose (review finding F9, 2026-11-29).
         changeSet = { planned: planned.length, outcome: "dropped", reason: "the run read data above what it may handle" };
         const error: ExecWardError = { code: "policy_denied", message: "the change set was dropped and nothing was written: the run read data above what this project may handle" };
+        verification = "failed";
+        output = { status: "error", error, ...hygiene, report: report([error]) };
+      } else if (criteria !== undefined && verification !== "passed") {
+        // The caller set criteria, so its result was due a review, and no reviewer passed it: the
+        // budget was spent, the provider was down, or no reviewer is set up. A result that only
+        // reads is handed over marked `unreviewed`. A write cannot be taken back by reading a
+        // label on it, so none is made, and none is put to the owner (task G.28, the project
+        // owner's decision of 2026-12-22: "Only if one was due").
+        changeSet = { planned: planned.length, outcome: "dropped", reason: "the review it was due did not take place" };
+        const error: ExecWardError = {
+          code: "review_unavailable",
+          message: `the change set was dropped and nothing was written: the call came with criteria, and the independent reviewer did not check the result against them (${whyUnchecked(reviewed, deps.review !== undefined)})`,
+        };
         verification = "failed";
         output = { status: "error", error, ...hygiene, report: report([error]) };
       } else {

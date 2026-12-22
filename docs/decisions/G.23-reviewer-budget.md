@@ -76,6 +76,8 @@ Locally. Nothing reached a model or Cloudflare.
   took place is a question to settle before one can. aramid's scheduled review raised
   this (finding `cc83efe2eea1`). Its headline, that the cap is under the cost of one
   call, is wrong: one call can cost 3.4 cents at most, and a day has 10.
+  **Settled on 2026-12-22**: a run that came with criteria writes only when its review took
+  place and passed (task G.28, `docs/decisions/G.28-writes-need-the-review-they-are-due.md`).
 - The counters for the present windows are not reset by this. Spend already counted in a
   window stays counted against the new cap; it is far under it.
 
