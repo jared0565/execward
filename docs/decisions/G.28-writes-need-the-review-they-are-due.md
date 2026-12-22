@@ -71,6 +71,15 @@ Locally. Nothing reached a model or Cloudflare.
 
 ## What it does not show, and what it does not stop
 
+- **The reviewer is not shown the writes.** It is sent the request, the criteria, the
+  script's result and the run report (`reviewMaterial`, `src/verify/reviewer.ts`). No write
+  has been made at that point, so the report says none was, and nothing sent to it names
+  the tool or what would be written. So a pass speaks for the result, not for the write.
+  The reviewer is also told that a criterion it cannot judge is not met, so a criterion
+  about the write itself ("the issue is labelled") may well be blocked. Neither was seen:
+  the tests here use made-up verdicts. Showing it the writes changes what a model is sent
+  and needs a paid check, so it is a task of its own (G.29), to be settled with the owner
+  before a tool that writes is allowed on production.
 - **A caller can leave the criteria out.** Through the MCP adapter they are the calling
   model's own words, and a run without them writes as before, unreviewed. A model that is
   refused could try again without them. This is the owner's choice above; "Always" would
