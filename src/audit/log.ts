@@ -61,9 +61,21 @@ export interface AuditStore {
   expireContent(before: string): Promise<number>;
   /** Removes whole entries written before `before`, oldest first, and moves the anchor. */
   removeBefore(before: string): Promise<number>;
-  /** Removes the content of every entry of one project. */
+  /** How many entries `eraseProject` would change now. */
+  countProjectContent(project: string): Promise<number>;
+  /**
+   * Removes the content of every entry of one project, except the entries that say its
+   * records were deleted (`DELETION_KINDS`). Returns how many were changed.
+   */
   eraseProject(project: string): Promise<number>;
 }
+
+/**
+ * The entries a deletion on request writes about itself: that it starts, and that it is
+ * done. They carry the project's name, so a later deletion for the same project would
+ * take their text too, and with it who asked for the earlier one (task G.30).
+ */
+export const DELETION_KINDS = { started: "project_logs_deletion_started", done: "project_logs_deleted" } as const;
 
 export class AuditLogError extends Error {
   override readonly name = "AuditLogError";
@@ -186,13 +198,15 @@ export async function applyRetention(store: AuditStore, now: number, periods: { 
  */
 export async function deleteProjectLogs(store: AuditStore, log: AuditLog, project: string): Promise<number> {
   const erased = await store.eraseProject(project);
-  await log.record({ kind: "project_logs_deleted", runId: "none", project, body: { entriesErased: erased } });
+  await log.record({ kind: DELETION_KINDS.done, runId: "none", project, body: { entriesErased: erased } });
   return erased;
 }
 
 /** A log held in memory, for tests. `entries` is exposed so a test can tamper with it. */
 export function memoryAuditStore(): AuditStore & { entries: AuditEntry[] } {
   const entries: AuditEntry[] = [];
+  const goesWith = (project: string, entry: AuditEntry): boolean =>
+    entry.project === project && entry.content !== null && entry.kind !== DELETION_KINDS.started && entry.kind !== DELETION_KINDS.done;
   let anchor: ChainAnchor | undefined;
   const blank = (index: number): void => {
     const entry = entries[index];
@@ -231,10 +245,11 @@ export function memoryAuditStore(): AuditStore & { entries: AuditEntry[] } {
       }
       return removed;
     },
+    countProjectContent: async (project) => entries.filter((entry) => goesWith(project, entry)).length,
     eraseProject: async (project) => {
       let changed = 0;
       entries.forEach((entry, index) => {
-        if (entry.project === project && entry.content !== null) {
+        if (goesWith(project, entry)) {
           blank(index);
           changed++;
         }
@@ -264,6 +279,9 @@ interface Row {
   prev_hash: string;
   hash: string;
 }
+
+/** Which entries lose their content when a project's records are deleted. */
+const GOES_WITH_PROJECT = "content IS NOT NULL AND project = ?1 AND kind NOT IN (?2, ?3)";
 
 /** The log in D1 (tables and triggers in migrations/0002_audit_log.sql). */
 export function d1AuditStore(db: AuditDatabase): AuditStore {
@@ -322,8 +340,12 @@ export function d1AuditStore(db: AuditDatabase): AuditStore {
         removed++;
       }
     },
+    async countProjectContent(project) {
+      const row = await db.prepare(`SELECT COUNT(*) AS found FROM audit_log WHERE ${GOES_WITH_PROJECT}`).bind(project, DELETION_KINDS.started, DELETION_KINDS.done).first<{ found: number }>();
+      return row?.found ?? 0;
+    },
     async eraseProject(project) {
-      const done = await db.prepare("UPDATE audit_log SET content = NULL WHERE content IS NOT NULL AND project = ?1").bind(project).run();
+      const done = await db.prepare(`UPDATE audit_log SET content = NULL WHERE ${GOES_WITH_PROJECT}`).bind(project, DELETION_KINDS.started, DELETION_KINDS.done).run();
       return done.meta?.changes ?? 0;
     },
   };

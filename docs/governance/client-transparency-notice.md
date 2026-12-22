@@ -138,7 +138,8 @@ To ask, send an email to **[the admin email address]**.
   `npm run project:erase -- --project NAME --yes --reason "who asked, and when"`, from
   a computer signed in to Cloudflare. It clears the text of the project's log entries
   and its closed queue items. It refuses while an item of that project is still waiting
-  for you, so "at any time" means once you have dealt with those. It has not been run
+  for you, so "at any time" means once you have dealt with those. In the reason, say who
+  asked and when, and nothing about their work: that text stays in the log for 7 days. It has not been run
   on the live system yet.
 - **Items in your queue** can hold an error's text, the run report and, for a figure
   that failed its cross-check, both values. Since 2026-11-27 a closed item is removed 90
