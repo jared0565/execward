@@ -34,11 +34,12 @@ import { toolSearchBackend } from "../src/eval/arms/tool-search";
 import { githubFixtureBackend } from "../src/eval/fixtures/github-backend";
 import { buildWorld } from "../src/eval/fixtures/world";
 import { assertKeysPresent } from "../src/eval/preflight";
-import { finalRuns, type ReportRow } from "../src/eval/report";
+import { finalRuns } from "../src/eval/report";
 import { runWithFallback } from "../src/eval/routes";
 import { buildGithubTasks } from "../src/eval/tasks/github-tasks";
 import { buildGoldenTasks } from "../src/eval/tasks/golden";
-import { checkModelBudget, startModelSpend } from "./model-budget";
+import { earlierRuns } from "./eval-resume";
+import { capReached, checkModelBudget, startModelSpend } from "./model-budget";
 import { paidRunOrExit } from "./paid-run";
 import {
   BASELINE_TARGET_NAMES,
@@ -108,9 +109,11 @@ async function main(): Promise<number> {
   );
   if (process.argv.includes("--dry-run")) return 0;
   // The month's budget for model spend (task G.22), before anything else is asked of this run.
-  // A run that carries on an earlier one is checked further down, for what it has left to spend.
-  const resuming = process.argv.includes("--resume") && existsSync(out);
-  if (!resuming) checkModelBudget(capUsd);
+  // A run that carries on an earlier one is checked for what it has left to spend; with
+  // nothing left, it starts no run.
+  const earlier = process.argv.includes("--resume") && existsSync(out) ? earlierRuns(out) : undefined;
+  const spentBefore = earlier?.spentUsd ?? 0;
+  if (!capReached(spentBefore, capUsd)) checkModelBudget(capUsd - spentBefore);
   // The scripts of the code and both arms run on the test Worker on Cloudflare, and each
   // makes a sandbox there that Cloudflare bills. Those arms do not start without the
   // project owner's approval for the run (task G.17). About two scripts a run, by the
@@ -125,23 +128,14 @@ async function main(): Promise<number> {
   }
   mkdirSync(dirname(out), { recursive: true });
 
-  let spentUsd = 0;
-  if (resuming) {
+  let spentUsd = spentBefore;
+  if (earlier !== undefined) {
     // Carry on an interrupted run: keep what the file already holds, count its cost
     // towards the cap, and start only the runs that have no result yet.
-    const earlier: ReportRow[] = [];
-    for (const line of readFileSync(out, "utf8").split("\n")) {
-      if (line.trim() === "") continue;
-      try {
-        earlier.push(JSON.parse(line) as ReportRow);
-      } catch {
-        console.log("resume: skipped one unreadable line (an interrupted write)");
-      }
-    }
-    spentUsd = earlier.reduce((total, row) => total + row.costUsd, 0);
+    if (earlier.unreadable > 0) console.log(`resume: skipped ${earlier.unreadable} unreadable line(s) (an interrupted write); what those runs cost is not counted`);
     const key = (target: string, arm: Arm, taskId: string, run: number): string => [target, arm, taskId, run].join("|");
     const done = new Set(
-      finalRuns(earlier)
+      finalRuns(earlier.rows)
         .filter((row) => row.failureCause !== "provider_error")
         .map((row) => key(row.target, row.arm, row.taskId, row.run)),
     );
@@ -157,20 +151,18 @@ async function main(): Promise<number> {
   }
   // Entered in the ledger before the first call, at the most this session can still spend:
   // the cap, less what a run it carries on has already spent.
-  const spentBefore = spentUsd;
-  const modelSpend =
-    capUsd > spentBefore
-      ? startModelSpend({
-          what: `the eval suite: ${process.argv.slice(2).join(" ")}`,
-          billedBy: directRoute ? "Anthropic and OpenAI, each for its own model" : "OpenRouter; Anthropic or OpenAI where a run falls back to the provider's own API",
-          capUsd: capUsd - spentBefore,
-        })
-      : undefined;
+  const modelSpend = capReached(spentBefore, capUsd)
+    ? undefined
+    : startModelSpend({
+        what: `the eval suite: ${process.argv.slice(2).join(" ")}`,
+        billedBy: directRoute ? "Anthropic and OpenAI, each for its own model" : "OpenRouter; Anthropic or OpenAI where a run falls back to the provider's own API",
+        capUsd: capUsd - spentBefore,
+      });
   let skipped = 0;
   const results: { job: Job; record: RunRecord }[] = [];
   const worker = async (): Promise<void> => {
     for (let job = jobs.shift(); job !== undefined; job = jobs.shift()) {
-      if (spentUsd >= capUsd) {
+      if (capReached(spentUsd, capUsd)) {
         skipped += 1;
         continue;
       }
@@ -242,8 +234,12 @@ ${String(input.script)}
     }
   }
   console.log(`spent $${spentUsd.toFixed(4)} of the $${capUsd} cap; results in ${out}`);
-  modelSpend?.settle(spentUsd - spentBefore, out);
-  await paidRun?.finish();
+  try {
+    modelSpend?.settle(spentUsd - spentBefore, out);
+  } finally {
+    // The count of sandboxes is printed whatever became of the ledger: the spend log needs it.
+    await paidRun?.finish();
+  }
   if (skipped > 0) {
     console.log(`STOPPED BY THE CAP: ${skipped} runs were not started.`);
     return 1;

@@ -178,6 +178,10 @@ for (const model of MODELS) {
   }
 }
 console.log(JSON.stringify({ totalCostUsd: Number(spentUsd.toFixed(6)), capUsd: CAP_USD }));
-modelSpend.settle(spentUsd);
-await paidRun.finish();
+try {
+  modelSpend.settle(spentUsd);
+} finally {
+  // The count of sandboxes is printed whatever became of the ledger: the spend log needs it.
+  await paidRun.finish();
+}
 process.exit(failed ? 2 : 0);

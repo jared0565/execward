@@ -10,11 +10,12 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   LEDGER_FILE,
   LEDGER_VARIABLE,
   MODEL_BUDGET_USD_A_MONTH,
+  MODEL_KEYS,
   checkModelBudget,
   ledgerProblems,
   readLedger,
@@ -159,10 +160,18 @@ describe("the ledger", () => {
 describe("what a command calls", () => {
   // The four scripts enter a run and report it through these two. No test can take a script
   // that far, because that takes a paid call: so the two are tried here, as a script uses them.
-  const named = process.env[LEDGER_VARIABLE];
+  // With a model key set they take no ledger but the repository's (test/spending-guard.test.ts),
+  // and the machine that runs this may have one set.
+  const names = [LEDGER_VARIABLE, ...MODEL_KEYS];
+  const named = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  beforeEach(() => {
+    for (const name of names) delete process.env[name];
+  });
   afterEach(() => {
-    if (named === undefined) delete process.env[LEDGER_VARIABLE];
-    else process.env[LEDGER_VARIABLE] = named;
+    for (const name of names) {
+      if (named[name] === undefined) delete process.env[name];
+      else process.env[name] = named[name];
+    }
   });
 
   it("enters a run in the ledger the variable names, and then what it spent", () => {

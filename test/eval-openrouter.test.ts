@@ -31,6 +31,12 @@ function provider(client: ChatCompletionsClient) {
   return openRouterProvider({ model: "anthropic/claude-haiku-5.5", upstream: "anthropic", client });
 }
 
+test.each([null, "0.00012", -1, Number.NaN])("a reported cost of %s is not taken: the run is then counted at list price", async (cost) => {
+  const message = { role: "assistant", content: "done" };
+  const turn = await provider(fakeClient({ choices: [{ finish_reason: "stop", message }], usage: { ...usage, cost } })).turn(request);
+  expect(turn.usage).toEqual({ inputTokens: 200, outputTokens: 30 });
+});
+
 test("a tool-call response becomes tool calls, with usage and cost as reported", async () => {
   const message = {
     role: "assistant",
