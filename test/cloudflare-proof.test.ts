@@ -186,7 +186,7 @@ describe("what is said", () => {
     };
     expect(report(whatIsDue({ record, changed: ["src/executor/outcome.ts"], before: { ...SAME, wrangler: "4.166.0" }, now: SAME, at: TEN_DAYS_ON }))).toEqual([
       "Last proof on Cloudflare: 2026-11-30, the whole suite, passed, on the code at a616aad (inferred, not recorded at the time). 10 days ago.",
-      "A run on Cloudflare is DUE: the sandbox part, about 65 sandboxes.",
+      "A run on Cloudflare is DUE: the sandbox part, about 31 sandboxes.",
       "  - the sandbox changed: src/executor/outcome.ts",
       "  - wrangler went from 4.166.0 to 4.173.0",
       "Already owed, by the owner's answer:",

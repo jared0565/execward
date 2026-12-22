@@ -64,8 +64,8 @@ deployed tests, not only what bears on the sandbox.
   the row; no code stands behind them.
 
 **Two sizes of run.** `npm run test:deployed:sandbox` runs the two files that prove
-the sandbox itself, about 65 sandboxes. `npm run test:deployed` is the whole suite,
-about 100. Both go through the approval and the cap of task G.17.
+the sandbox itself, 31 sandboxes as measured on 2026-12-22 (put at about 65 until then).
+`npm run test:deployed` is the whole suite, about 100. Both go through the approval and the cap of task G.17.
 
 ## Choices
 
@@ -92,11 +92,28 @@ about 100. Both go through the approval and the cap of task G.17.
 - The commit of the last proof was not recorded when it was made. It is taken to be
   `a616aad`: the test Worker was deployed at 12:37 UTC on 2026-11-30 from the branch
   that was merged eight minutes later under that id.
-- The sizes, 65 and 100, are counts of the test files, not measurements. The first
-  approved run gives the real figure, and the constants are corrected then.
+- The size of the whole suite, 100, is a count of the test files and not a measurement.
+  The sandbox part's was too, at 65, until its first approved run made 31.
 - When this was put to the owner, the question said that each phase's exit lists "the
   adversarial suite passing". Row 3.1.8 does. Row 4.1.6 did not. The owner's choice
   was "a phase's exit", and both rows now carry the requirement.
+
+## The first approved run (2026-12-22)
+
+The owner was asked with the four answers and chose "Run (Recommended)". One run of the
+sandbox part, on the code of `8b6a5c5`, was made for the three that were owed.
+
+- **It passed**: 18 of 18 tests, none skipped, in 13 seconds. On Cloudflare a script that
+  spins is ended for CPU time, one that takes too much memory is ended for memory, and
+  each is reported in ExecWard's own words, so the platform's two limit messages are
+  still recognised. All 41 adversarial cases that run gave the result expected of them.
+- **It made 31 sandboxes, not 65.** The estimate was a count of the tests. The same
+  requests, sent to the same Worker in the local runtime, came to 31 too: 16 for the
+  adversarial suite, many of whose cases are refused before a sandbox is made, and 15
+  for the rest. So the count was right and the estimate high.
+- **What it does not show.** That Cloudflare ends a sandbox sooner since task G.21: no
+  test asks that. The whole suite was not run, so nothing here counts at a fixed point (a
+  phase's exit, the first client data, a version tag).
 
 ## How it was checked
 
