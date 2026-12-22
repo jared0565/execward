@@ -122,16 +122,20 @@ Add an adversarial test for the way in, so the same route fails the suite from n
   and `npm run audit:export -- --check FILE` checks a copy again. It writes to the
   owner's computer; the copy kept somewhere else is still made by hand.
 - The first drill was held on 2026-11-24 and covered steps 1, 3 and 6 only. See
-  docs/governance/drills/2026-11-24-first-drill.md. Next drill due by the end of
-  February 2027.
-- A daily backup of production now runs (task 1.4.5) and is kept seven days. Restoring
-  one is a function, with no command to run it yet.
+  docs/governance/drills/2026-11-24-first-drill.md. The next drill is in the
+  last week of February 2027 (the owner's decision, 2026-12-22). Stopping a script that is
+  running cannot be rehearsed while the kill switch is set.
+- A daily backup of production now runs (task 1.4.5) and is kept seven days.
+  `npm run restore:drill` shows that one can be restored, into a scratch database. There is no
+  command that restores production itself.
 - The alerts of task 3.1.10 (policy denials, quota hits, circuit-breaker trips,
-  definition changes, sandbox faults) are not built. What exists: a security exception
-  raises an urgent queue item, and a link-only email is sent within five minutes, then
+  definition changes, sandbox faults) were built on 2026-11-28: a line in Cloudflare's
+  logs each time, and an email at most once an hour for each kind. They have not been
+  seen firing on production. Beside them, a security exception raises an urgent queue
+  item, and a link-only email is sent within five minutes, then
   every hour for a day and once a day after that (none is repeated while the kill
-  switch is set); other items go in a daily digest. Anything that raises no queue item
-  is found only by reading the log or by being told.
+  switch is set); other items go in a daily digest. Anything that raises neither an
+  alert nor a queue item is found only by reading the log or by being told.
 - Deletion is held only by the kill switch (step 3.1). There is no way to hold deletion
   while letting runs go on.
 - The contact details of the owner, the providers and the ICO are not written here. The

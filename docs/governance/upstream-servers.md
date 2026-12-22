@@ -66,7 +66,9 @@ hand as above.
 
 ## Planned, not approved
 
-None.
+| Tool | Server | State |
+|---|---|---|
+| `github_add_issue_label` | GitHub | Built 2026-11-30, and the first that would write. Production has no policy record for it, so it cannot be called. What has to happen first is in `docs/decisions/3.1.3-first-write-tool.md` |
 
 ## How to add a server
 
