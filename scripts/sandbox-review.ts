@@ -41,6 +41,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import OpenAI from "openai";
 import { REVIEW_PRICES, changedFilesToSend, compareFindings, fileListDifference, hintsFor, sizeCall, type ReviewFinding } from "../src/review/own-review";
+import { paidCommandOptions } from "./command-options";
 import { checkModelBudget, startModelSpend } from "./model-budget";
 
 const FOLDERS = ["src/executor", "src/static-check", "src/broker"];
@@ -140,11 +141,6 @@ Look hardest at what the diff adds, removes or weakens: a check that moved or we
 
 "Scanner findings", when present, lists places in these files where a scanner raised something, by rule and line only. They are hints about where to look, not verdicts. A place with no flaw is not a finding.`;
 
-function option(name: string): string | undefined {
-  const index = process.argv.indexOf(`--${name}`);
-  return index === -1 ? undefined : process.argv[index + 1];
-}
-
 /** The findings in a review record written by this script. A record with none gives none. */
 function findingsIn(path: string): ReviewFinding[] {
   const record = JSON.parse(readFileSync(path, "utf8")) as { review?: { findings?: unknown } };
@@ -165,6 +161,11 @@ function printComparison(onFilePath: string, candidatePath: string): void {
 }
 
 async function main(): Promise<void> {
+  const options = paidCommandOptions(process.argv.slice(2), {
+    values: ["cap", "model", "out", "since", "hints", "compare", "candidate", "at"],
+    flags: ["gate2", "writes", "recheck", "wiring", "dry-run"],
+  });
+  const option = options.value;
   // Two records compared, and nothing sent: free.
   const compare = option("compare");
   const candidate = option("candidate");
@@ -179,8 +180,11 @@ async function main(): Promise<void> {
   const model = option("model") ?? "gpt-6.2-astra";
   const price = REVIEW_PRICES[model];
   if (!price) throw new Error(`Cannot start: no price is recorded for ${model}`);
-  const gate2 = process.argv.includes("--gate2");
-  const writes = process.argv.includes("--writes");
+  const gate2 = options.flag("gate2");
+  const writes = options.flag("writes");
+  // Each only adds to the one before it. By itself it would be passed over, and another review paid for.
+  if (options.flag("recheck") && !writes) throw new Error("Cannot start: --recheck goes with --writes");
+  if (options.flag("wiring") && !(writes && options.flag("recheck"))) throw new Error("Cannot start: --wiring goes with --writes --recheck");
   if (gate2 && writes) throw new Error("Cannot start: give --gate2 or --writes, not both");
   const since = option("since");
   if (since !== undefined && (gate2 || writes)) throw new Error("Cannot start: --since reviews a change; give it without --gate2 or --writes");
@@ -189,19 +193,19 @@ async function main(): Promise<void> {
   const at = option("at");
   if (at !== undefined && since !== undefined) throw new Error("Cannot start: give --at or --since, not both");
   if (at !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/~^-]*$/.test(at)) throw new Error("Cannot start: --at takes a commit, a tag or a branch");
-  const dryRun = process.argv.includes("--dry-run");
+  const dryRun = options.flag("dry-run");
   // A review of a change or of an earlier commit is not one of the numbered reviews: it must not be written over one.
   if ((since !== undefined || at !== undefined) && !dryRun && option("out") === undefined) throw new Error(`Cannot start: with --${since !== undefined ? "since" : "at"}, say where the reply goes: --out <file>`);
-  const out = option("out") ?? (writes && process.argv.includes("--recheck") ? "docs/reviews/G.10-writes-recheck.json" : writes ? "docs/reviews/G.10-writes-review.json" : gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
+  const out = option("out") ?? (writes && options.flag("recheck") ? "docs/reviews/G.10-writes-recheck.json" : writes ? "docs/reviews/G.10-writes-review.json" : gate2 ? "docs/reviews/2.3.3-sandbox-review.json" : "docs/reviews/1.9.7-sandbox-review.json");
   // The month's budget for model spend (task G.22), before anything else is asked of this run. A dry run sends nothing.
   if (!dryRun) checkModelBudget(cap);
   if (!dryRun && !process.env.OPENAI_API_KEY) throw new Error("Cannot start: OPENAI_API_KEY is not set");
 
   const folders = writes ? [...FOLDERS, ...WRITES_FOLDERS] : gate2 ? [...FOLDERS, ...GATE2_FOLDERS] : FOLDERS;
   // The second pass of the writes review is given the first pass's record, and the stores its fixes changed.
-  const recheck = writes && process.argv.includes("--recheck");
+  const recheck = writes && options.flag("recheck");
   // And, from task 3.1.3 on, the place where all of it is joined to production.
-  const wiring = recheck && process.argv.includes("--wiring");
+  const wiring = recheck && options.flag("wiring");
   const listed = writes
     ? [...FILES, ...WRITES_FILES, ...(recheck ? ["src/storage/d1-stores.ts", "docs/reviews/G.10-writes-review.md"] : []), ...(wiring ? WIRING_FILES : [])]
     : gate2

@@ -14,6 +14,7 @@
  *         in the home folder.
  * --direct-route  Skip OpenRouter and call each provider's own API.
  * --resume  With --out naming an existing file: keep its results and run only what is missing.
+ *           Without that file it does not start.
  * --golden  Run the golden tasks only (task 0.2.4).
  * --dry-run  Print the plan (how many runs of what) and stop. Makes no model call.
  * --only  Run just this task id. May be repeated.
@@ -21,7 +22,8 @@
  * --show-tool-errors  Print each tool call that returned an error, with its arguments.
  * --show-scripts  With --arm code: print each script and the start of its result.
  *
- * Exits 1 if a key is missing (before any call) or the cap stopped the run early.
+ * Exits 1 if an option is not understood or a key is missing (before any call), or if the
+ * cap stopped the run early.
  * A wrong answer is a result, not an error, and does not change the exit code.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -38,6 +40,7 @@ import { finalRuns } from "../src/eval/report";
 import { runWithFallback } from "../src/eval/routes";
 import { buildGithubTasks } from "../src/eval/tasks/github-tasks";
 import { buildGoldenTasks } from "../src/eval/tasks/golden";
+import { paidCommandOptions } from "./command-options";
 import { earlierRuns } from "./eval-resume";
 import { capReached, checkModelBudget, startModelSpend } from "./model-budget";
 import { paidRunOrExit } from "./paid-run";
@@ -52,15 +55,6 @@ import type { Arm, EvalTask, RunRecord, ToolBackend } from "../src/eval/types";
 
 const CONCURRENCY = 4;
 
-function option(name: string): string[] {
-  const values: string[] = [];
-  process.argv.forEach((argument, index) => {
-    const value = process.argv[index + 1];
-    if (argument === `--${name}` && value !== undefined) values.push(value);
-  });
-  return values;
-}
-
 interface Job {
   readonly target: Target;
   readonly task: EvalTask;
@@ -69,13 +63,19 @@ interface Job {
 }
 
 async function main(): Promise<number> {
-  const capUsd = Number(option("cap")[0]);
+  const options = paidCommandOptions(process.argv.slice(2), {
+    values: ["cap", "runs", "out"],
+    lists: ["arm", "only"],
+    flags: ["direct-route", "resume", "golden", "dry-run", "show-answers", "show-tool-errors", "show-scripts"],
+  });
+  const capUsd = Number(options.value("cap"));
   if (!Number.isFinite(capUsd) || capUsd <= 0) {
     throw new Error("Cannot start: give a spend cap in US dollars, for example --cap 1");
   }
-  const runs = Number(option("runs")[0] ?? 1);
-  const only = option("only");
-  const arms = (option("arm").length === 0 ? ["direct"] : option("arm")) as Arm[];
+  const runs = Number(options.value("runs") ?? 1);
+  if (!Number.isInteger(runs) || runs < 1) throw new Error("Cannot start: --runs takes a whole number, 1 or more");
+  const only = options.list("only");
+  const arms = (options.list("arm").length === 0 ? ["direct"] : options.list("arm")) as readonly Arm[];
   for (const arm of arms) {
     if (arm !== "direct" && arm !== "tool_search" && arm !== "code" && arm !== "both") throw new Error(`Cannot start: unknown arm ${String(arm)}`);
   }
@@ -90,15 +90,17 @@ async function main(): Promise<number> {
     };
     codeRunner = remoteFixtureRunner(setting("EXECWARD_TEST_URL", "test-worker-url"), setting("EXECWARD_TEST_SECRET", "test-worker-secret"));
   }
-  const directRoute = process.argv.includes("--direct-route");
-  const out = option("out")[0] ?? `eval-results/${new Date().toISOString().replaceAll(":", "-")}.jsonl`;
+  const directRoute = options.flag("direct-route");
+  const out = options.value("out") ?? `eval-results/${new Date().toISOString().replaceAll(":", "-")}.jsonl`;
+  // Without its file there is nothing to carry on, and every run would be paid for again.
+  if (options.flag("resume") && !existsSync(out)) throw new Error("Cannot resume: --resume needs --out <the results file to carry on>, and that file is not there. Nothing was sent.");
 
   const world = buildWorld();
   const backend = githubFixtureBackend(world);
-  const showAnswers = process.argv.includes("--show-answers");
-  const showToolErrors = process.argv.includes("--show-tool-errors");
-  const showScripts = process.argv.includes("--show-scripts");
-  const tasks = (process.argv.includes("--golden") ? buildGoldenTasks(world) : buildGithubTasks(world))
+  const showAnswers = options.flag("show-answers");
+  const showToolErrors = options.flag("show-tool-errors");
+  const showScripts = options.flag("show-scripts");
+  const tasks = (options.flag("golden") ? buildGoldenTasks(world) : buildGithubTasks(world))
     .filter((task) => only.length === 0 || only.includes(task.id));
   if (tasks.length === 0) throw new Error("Cannot start: no task matches --only");
   // Say what is about to be paid for, so a wrong selection is seen at once.
@@ -107,11 +109,11 @@ async function main(): Promise<number> {
     `plan: ${tasks.length * models * runs * arms.length} runs = ${tasks.length} tasks x ${models} models x ${arms.length} arms (${arms.join(", ")}) x ${runs} runs, ` +
       `${directRoute ? "direct provider APIs" : "OpenRouter first"}, cap $${capUsd}`,
   );
-  if (process.argv.includes("--dry-run")) return 0;
+  if (options.flag("dry-run")) return 0;
   // The month's budget for model spend (task G.22), before anything else is asked of this run.
   // A run that carries on an earlier one is checked for what it has left to spend; with
   // nothing left, it starts no run.
-  const earlier = process.argv.includes("--resume") && existsSync(out) ? earlierRuns(out) : undefined;
+  const earlier = options.flag("resume") ? earlierRuns(out) : undefined;
   const spentBefore = earlier?.spentUsd ?? 0;
   if (!capReached(spentBefore, capUsd)) checkModelBudget(capUsd - spentBefore);
   // The scripts of the code and both arms run on the test Worker on Cloudflare, and each

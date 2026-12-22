@@ -14,6 +14,7 @@ import { assertKeysPresent } from "../src/eval/preflight";
 import { runWithFallback } from "../src/eval/routes";
 import { buildGithubTasks } from "../src/eval/tasks/github-tasks";
 import { baselineTargets, costUsd, estimatedCostUsd, REQUIRED_KEYS } from "../src/eval/targets";
+import { paidCommandOptions } from "./command-options";
 import { checkModelBudget, startModelSpend, untilCap } from "./model-budget";
 
 /**
@@ -25,6 +26,7 @@ import { checkModelBudget, startModelSpend, untilCap } from "./model-budget";
 const CAP_USD = 0.05;
 
 async function main(): Promise<number> {
+  const eachRoute = paidCommandOptions(process.argv.slice(2), { values: [], flags: ["each-route"] }).flag("each-route");
   // The month's budget for model spend, before anything else is asked of this run.
   checkModelBudget(CAP_USD);
   assertKeysPresent(process.env, REQUIRED_KEYS);
@@ -32,7 +34,6 @@ async function main(): Promise<number> {
   const backend = githubFixtureBackend(world);
   const task = buildGithubTasks(world)[0];
   if (task === undefined) throw new Error("the task suite is empty");
-  const eachRoute = process.argv.includes("--each-route");
   let failed = false;
   const modelSpend = startModelSpend({
     what: `the one-task trial of the eval${eachRoute ? ", every route" : ""}`,
