@@ -18,7 +18,14 @@ beforeAll(async () => {
     // Its own local database folder: another test file uses the same Worker, and two processes on one SQLite file lock each other.
     dev: { server: { port: 0 }, inspector: false, logLevel: "error", persist: "test/workers/.wrangler/state-stores" },
   });
-}, 60_000);
+  // The runtime is handed back before it is ready: the first request waits while the Worker is
+  // built and the database opened. That request is made here, so that the wait counts as setup
+  // and not against the first test, which took 2.3 seconds alone with it and 0.6 without. At
+  // the push gate on 2026-12-22 the first test was given up at its thirty seconds; that it was
+  // still waiting for the startup then is likely, and was not seen.
+  // The request changes nothing a test relies on: every request starts from empty tables.
+  await stores([]);
+}, 120_000);
 
 afterAll(async () => {
   await worker?.dispose();
@@ -419,7 +426,9 @@ describe("backup to a bucket and restore (task 1.4.5)", { timeout: 120_000 }, ()
     expect(reply.escalations).toBe(1);
   });
 
-  it("backs up a table larger than one page of rows", async () => {
+  // It writes 1,100 audit entries one by one and restores them. That took 66 to 80 seconds in
+  // six runs of the whole suite, too near this block's two minutes for a loaded machine.
+  it("backs up a table larger than one page of rows", { timeout: 300_000 }, async () => {
     const reply = await backup({ auditEvents: 1_100 });
     expect(reply.taken.rows.audit_log).toBe(1_100);
     expect(reply.restored).toEqual({ rows: reply.taken.rows });

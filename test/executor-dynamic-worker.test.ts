@@ -25,7 +25,10 @@ beforeAll(async () => {
     config: "test/workers/wrangler.jsonc",
     dev: { server: { port: 0 }, inspector: false, logLevel: "error" },
   });
-}, 60_000);
+  // The first request waits for the Worker to be built. It is made here, so that the wait
+  // counts as setup and not against the first test's time limit.
+  await run("return null;");
+}, 120_000);
 
 afterAll(async () => {
   await worker?.dispose();

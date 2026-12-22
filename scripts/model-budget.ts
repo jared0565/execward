@@ -4,8 +4,8 @@
  *
  * The project owner set the budget on 2026-12-20: $5 a month, for reviews of our own
  * code by another model, evaluations and measurements. The reviewer on production is
- * not counted here: it keeps its own caps in code, $1 a day and $10 a month
- * (`VERIFICATION_BUDGET` in src/limits.ts).
+ * not counted here: it keeps its own caps in code (`VERIFICATION_BUDGET` in
+ * src/limits.ts).
  *
  * Until this file, each paid script capped one run and the owner was asked before each
  * run, but nothing added the runs up over a month.

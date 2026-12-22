@@ -8,6 +8,7 @@ import {
   memoryVerificationSink,
   verificationAccess,
   VERIFICATION_HOSTS,
+  VERIFICATION_LIMITS,
   VERIFICATION_MODELS,
   VERIFICATION_PROVIDER,
   VerificationFailed,
@@ -264,8 +265,19 @@ describe("verification's model access (task 2.2.1, FR-51)", () => {
     expect(sent).toEqual([]);
   });
 
-  it("uses the owner's budget when none is given: $1 a day and $10 a month", () => {
-    expect(VERIFICATION_BUDGET).toEqual({ usdPerDay: 1, usdPerMonth: 10 });
+  it("uses the owner's budget when none is given: 10 cents a day and $1 a month", () => {
+    // The project owner's choice of 2026-12-20 (task G.23). From 2026-11-25 until then it was $1 a day and $10 a month.
+    expect(VERIFICATION_BUDGET).toEqual({ usdPerDay: 0.1, usdPerMonth: 1 });
+  });
+
+  it("leaves room in one day for the largest call verification can send, on every model it may use", () => {
+    // A day's budget under one call's worst case would refuse that call every day, however little had been spent.
+    const framingTokens = 64;
+    for (const price of Object.values(VERIFICATION_MODELS)) {
+      const most = costMicros(price, VERIFICATION_LIMITS.maxRequestBytes + framingTokens, VERIFICATION_LIMITS.maxOutputTokens);
+      expect(most).toBeGreaterThan(0);
+      expect(most).toBeLessThanOrEqual(VERIFICATION_BUDGET.usdPerDay * 1_000_000);
+    }
   });
 
   it("keeps the amount set aside when the provider fails, and passes on its status only", async () => {
