@@ -670,6 +670,25 @@ describe("third pass F6: the size limit on a set is kept as each write is record
     expect(refusal).toContain("quota_exceeded");
     expect(host.securityError?.()).toMatchObject({ code: "quota_exceeded" });
   });
+
+  it("records a write that takes the set to the limit exactly, and refuses one byte more (task G.25)", async () => {
+    const args = (bytes: number) => ({ title: "t", body: "x".repeat(bytes - JSON.stringify({ title: "t", body: "" }).length) });
+    const answer = async (bytes: number): Promise<string> => {
+      const host = brokerHost({
+        store: memoryPolicyStore([record("create_issue", { tier: 1 })]),
+        upstream: async () => ({ ok: true }),
+        definitionFor: async () => DEFINITION,
+        writes: "record", writeDoor: openDoor(async () => ({ ok: true })),
+        ledger: quotaWriteLedger(memoryQuotaStore(), { project: "demo", runId: "run-1" }, () => START),
+      });
+      return host.callTool("github_create_issue", args(bytes)).then(
+        () => "recorded",
+        (error: unknown) => String(error instanceof Error ? error.message : error),
+      );
+    };
+    expect(await answer(CHANGE_SET_LIMITS.maxBytes)).toBe("recorded");
+    expect(await answer(CHANGE_SET_LIMITS.maxBytes + 1)).toContain("bytes of write arguments was reached");
+  });
 });
 
 // The review of task 3.1.3 (docs/reviews/3.1.3-wiring-review.json). Its F8 is in d1-stores.test.ts.

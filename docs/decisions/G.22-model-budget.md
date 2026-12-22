@@ -150,4 +150,5 @@ own; with the same spent ledger, all 17 pass.
 Nothing here touches the sandbox, the runtime, how production builds the sandbox, or the
 tests on Cloudflare, so this change makes no run due. `npm run cloudflare:due` still says
 a run is due, for the two that are owed: the owner put both off, and they are to be asked
-again before the kill switch is cleared.
+again before the kill switch is cleared. (Both were made on 2026-12-22, as one run that
+passed: `docs/decisions/G.18-cloudflare-run-rule.md`.)

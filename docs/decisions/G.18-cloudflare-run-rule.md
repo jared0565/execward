@@ -2,7 +2,8 @@
 
 **Status: done on 2026-12-20. As of that day the new command says a run is due, and
 one is owed by the owner's earlier answer. Nothing was run on Cloudflare for this
-task.**
+task. The first run under this rule was made on 2026-12-22 and passed: see "The first
+approved run". Nothing has been owed since.**
 
 ## What was wrong
 

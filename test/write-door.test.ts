@@ -231,7 +231,20 @@ describe("the code that sends a set asks the door again, at the moment of sendin
       expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: new Array<string>(1) }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
       expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: [""] }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
       expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: new Array<string>(MAX_WRITE_TARGETS + 1).fill(MINE) }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
+      // Every place is looked at, the second as well as the first (task G.25).
+      for (const second of ["", 11 as unknown as string]) {
+        expect(await commitChangeSet([{ ...planned(ISSUE, 1, 11), targets: [MINE, second, MINE] }], deps)).toMatchObject({ status: "dropped", error: { message: expect.stringContaining("was not kept with it") } });
+      }
       expect(sent).toEqual([]);
+    });
+
+    it("sends a write that has as many targets as a write may have, and no more (task G.25)", async () => {
+      const most = Array.from({ length: MAX_WRITE_TARGETS }, (_, n) => `acme/repo-${n + 1}`);
+      const sent: unknown[] = [];
+      const door: WriteDoor = { send: async (call) => (sent.push(call.args), {}), check: async () => ({ targets: most }) };
+      const outcome = await commitChangeSet([planned(ISSUE, 1, 11, most)], { store, door, definitionFor: async () => DEFINITION, ledger: ledger() });
+      expect(outcome).toMatchObject({ status: "committed" });
+      expect(sent).toHaveLength(1);
     });
 
     it("makes the targets part of what the owner approves and of what counts as the same write", async () => {

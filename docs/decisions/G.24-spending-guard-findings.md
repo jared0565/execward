@@ -93,4 +93,5 @@ Locally, with no key in reach of any script that was started.
 ## On Cloudflare
 
 Nothing here touches the sandbox or what it loads, so this change makes no run due. The
-three runs that are owed stay owed.
+three runs that are owed stay owed. (They were made later the same day, as one run that
+passed: `docs/decisions/G.18-cloudflare-run-rule.md`.)
