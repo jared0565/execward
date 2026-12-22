@@ -1,6 +1,6 @@
 # Task G.23: lower the cap on what production's reviewer may spend
 
-**Status: built on 2026-12-20 and 2026-12-21, on the project owner's answer to an option
+**Status: built from 2026-12-20 to 2026-12-22, on the project owner's answer to an option
 question: "Lower the reviewer's to $1 a month (Recommended)". Not shown on production,
 and not proven on Cloudflare: see the end.**
 
@@ -67,37 +67,90 @@ Locally. Nothing reached a model or Cloudflare.
   reviewed become common, a day of 10 cents or a month of $1 can be reached; reviews are
   then refused until the window moves on. That is the owner's choice, and the figure is
   theirs to raise.
+- **That a run waits for a review it cannot have.** It does not, by design and from
+  before this task: a review refused for its budget leaves the result marked
+  `unreviewed`, and the run goes on (`src/verify/reviewer.ts`, `src/code-tool/run.ts`;
+  held by `test/reviewer.test.ts`). A smaller cap makes that likelier. By the same code a
+  run's writes would go on too. No tool that writes can be called on production yet
+  (`docs/decisions/3.1.3-first-write-tool.md`); whether a write should need a review that
+  took place is a question to settle before one can. aramid's scheduled review raised
+  this (finding `cc83efe2eea1`). Its headline, that the cap is under the cost of one
+  call, is wrong: one call can cost 3.4 cents at most, and a day has 10.
 - The counters for the present windows are not reset by this. Spend already counted in a
   window stays counted against the new cap; it is far under it.
 
-## A second change in the same pull request: how long the runner waits for a test
+## A second change in the same pull request: how the runner runs the suite
 
-The first try at this pull request was stopped at the push gate, by a test that has
-nothing to do with it.
+The push gate stopped this pull request twice, each time at a test that has nothing to
+do with it. Nothing was pushed either time, so nothing was merged or deployed. **What
+made those two tests so slow is not established.** What is changed here lowers the load
+the suite makes itself, and moves three waits out of tests' time limits. That it stops the
+gate's stalls is not shown.
 
-- **What happened.** The check chain's own run of the whole suite passed: 2,076 tests.
-  The push gate then ran the suite again, beside its other checks, and one test was
-  given up at five seconds: "refuses another repository, a project with no grant, and a
-  label that is not plain" (`test/label-write-route.test.ts`). Nothing was pushed, so
-  nothing was merged or deployed.
-- **What that test is.** It works in memory, with GitHub made up. Alone it takes 22
-  milliseconds. Nothing in it waits for anything.
-- **What was measured.** The whole suite, run once beside the type check and the linter,
-  as the gate may run it: all 2,076 passed, and that test took 461 milliseconds, and its
-  neighbour 529 against 72. Twenty times slower, in the half minute when six local
-  runtimes start. That one run did not reach five seconds; the gate's did.
-- **So the cause is the load, not the test or this change.** The runner gives a test
-  five seconds and a step before or after tests ten, unless told otherwise. Those figures
-  had already failed one sound step here the day before: the one in task G.22's test,
-  which was given four minutes of its own.
-- **What was changed.** `vitest.config.ts` gives a test and a step thirty seconds each.
-  `test/suite-limits.test.ts` holds the two figures, and was seen to fail first. A test
-  made for the purpose, which waits six seconds, was given up at five before the change
-  and passed after it; it was then deleted.
-- **What it costs.** A test that hangs still fails. It takes thirty seconds to say so,
-  not five. Tests that time something themselves are not touched.
-- **What it does not show.** That thirty seconds is always enough. The slowest stall
-  seen is a little over five seconds, once.
+### What happened
+
+The gate runs the whole suite again, beside its other checks.
+
+| When (UTC) | The gate's run | The test given up |
+|---|---|---|
+| 2026-12-21, 01:06 | 2,075 of 2,076 passed | `test/label-write-route.test.ts`, "refuses another repository, a project with no grant, and a label that is not plain", at five seconds. It works in memory, waits for nothing, and takes 22 milliseconds alone |
+| 2026-12-22, 03:58 | 2,077 of 2,078 passed | `test/d1-stores.test.ts`, "adds to a counter and returns the running total", at thirty seconds, its own block's limit |
+| 2026-12-22, 04:02 | All passed. Run by hand, on the same commit as the second | None |
+
+After the first, the runner's limits were raised to thirty seconds, and the record made
+then said that the cause was the suite's load. The second failure showed that this was
+not enough, and that the finding went further than its evidence.
+
+### What was changed
+
+- **The runner's limits** (`vitest.config.ts`): thirty seconds for a test and for a step
+  before or after tests, in place of five and ten. Seen to fail first. A test made for
+  the purpose, which waits six seconds, was given up at five before and passed after; it
+  was then deleted.
+- **Half the processors.** Test files run on half the processors at a time.
+  `test/suite-limits.test.ts` holds this and the two limits.
+- **The local runtime's startup is waited for in setup.** It is handed to a test file
+  before it is ready, and the first request waits for it. In `test/d1-stores.test.ts`,
+  `test/executor-dynamic-worker.test.ts` and `test/sandbox-cap-worker.test.ts` that
+  request was inside the first test; it is now in the step before, which has two
+  minutes. The first test of `d1-stores` took 2.3 seconds alone before, and 0.6 after.
+- **Nine commands one at a time** (`test/model-budget.test.ts`). Started together they
+  added 31 processes at their peak; one at a time, 8. The file takes 26 seconds alone,
+  where it took 6.
+- **One long test has its own limit, five minutes**: "backs up a table larger than one
+  page of rows". It took 66 to 80 seconds in six runs of the suite, against two minutes.
+
+Two more files start a local runtime and were left alone. `test/adversarial-real.test.ts`
+already makes its first request in setup, with two minutes. `test/local-runaway.test.ts`
+has one test, which starts and stops the runtime on purpose and has two minutes.
+
+### What half the processors does
+
+One run each way, on twelve processors, on 2026-12-22. The pair is not clean: another
+project's test run was keeping the processors busy during both, more so during the first.
+
+| | Six workers | Twelve workers |
+|---|---|---|
+| The 1,899 tests that neither wait for a runtime nor start a command, in all | 36 s | 74 s |
+| Of those, over half a second | 6 | 17 |
+| The test given up on 2026-12-21, and its neighbour | 510 and 312 ms | 1,551 and 1,533 ms |
+| The whole suite | 157 s | 151 s |
+
+So an ordinary test is kept waiting half as long, and the suite takes about as long: its
+length is mostly that of its longest file. The setting applies on GitHub's machines too.
+
+### What is not ruled out
+
+- **Another project's work on the same machine.** On 2026-12-22 from 05:20, another
+  session's test run on six workers had the processors at 77 to 100% before ours had
+  started. Nothing shows whether one was running at either failure.
+- **What a commit starts.** The two gates that failed began 10 and 21 seconds after a
+  commit, whose hooks score the commit and refresh the code graph. The gate that passed
+  followed no commit. Whether those hooks were still working was not seen.
+- **The local runtime reloading** because a file in the repository changed while the gate
+  ran, for the second failure.
+
+A test that hangs still fails; it takes thirty seconds to say so, not five.
 
 ## On Cloudflare
 

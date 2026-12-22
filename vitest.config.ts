@@ -13,5 +13,10 @@ export default defineConfig({
     // that hangs still fails; it takes thirty seconds to say so. test/suite-limits.test.ts.
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // Test files run on half the processors at a time, which leaves room for the runtimes and
+    // the commands that tests start, and for whatever else the machine is doing. Measured on
+    // 2026-12-22: an ordinary test took half as long as with a worker for every processor,
+    // and the whole suite about as long. The figures are in test/suite-limits.test.ts.
+    maxWorkers: "50%",
   },
 });

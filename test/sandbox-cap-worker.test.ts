@@ -30,7 +30,11 @@ beforeAll(async () => {
     bindings: { TEST_SECRET: { type: "plain_text", value: SECRET } },
     dev: { server: { port: 0 }, inspector: false, logLevel: "error", persist: state },
   });
-}, 60_000);
+  // The first request waits for the Worker to be built and the database opened. It is made
+  // here, so that the wait counts as setup and not against the first test's time limit.
+  // Reading the count makes no sandbox and counts none.
+  await count();
+}, 120_000);
 
 afterAll(async () => {
   await worker?.dispose();

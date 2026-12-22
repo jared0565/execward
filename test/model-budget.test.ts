@@ -249,17 +249,14 @@ describe("the scripts that can make a paid model call", { timeout: 120_000 }, ()
   beforeAll(async () => {
     full = ledgerFile(spent(0), spent(10));
     empty = ledgerFile();
-    const [refused, went, planned] = await Promise.all([
-      Promise.all(names.map((name) => start(SCRIPTS[name], full))),
-      Promise.all(names.map((name) => start(SCRIPTS[name], empty))),
-      start("npx tsx scripts/eval-suite.ts --cap 0.01 --arm direct --dry-run", full),
-    ]);
-    names.forEach((name, index) => {
-      withNoRoom[name] = refused[index]!;
-      withRoom[name] = went[index]!;
-    });
-    plan = planned;
-    // Nine commands are started, beside whatever else the machine is doing: the usual ten seconds for a step like this is too few.
+    // One command at a time. All nine at once added 31 processes at their peak, one at a time
+    // added 8 (measured on 2026-12-22), and they start in the suite's first seconds, when its
+    // local runtimes start too and every processor is already busy. It takes longer this way:
+    // 26 seconds for this file alone, where it took 6.
+    for (const name of names) withNoRoom[name] = await start(SCRIPTS[name], full);
+    for (const name of names) withRoom[name] = await start(SCRIPTS[name], empty);
+    plan = await start("npx tsx scripts/eval-suite.ts --cap 0.01 --arm direct --dry-run", full);
+    // Nine commands, beside whatever else the machine is doing: the usual limit for a step like this is too short.
   }, 240_000);
 
   it.each(names)("%s: refuses to start when the month's budget is spent, and enters nothing", (name) => {
