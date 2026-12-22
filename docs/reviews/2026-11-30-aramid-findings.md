@@ -48,7 +48,9 @@ across them.
 sign in: any other caller is refused with `sign_in_required` before a project is looked
 at (`mcpResponse` in `src/mcp/production.ts`). The owner owns every project. The day a
 second person can sign in, a project must be tied to who may use it. That is now a
-condition on the multi-tenant decision (task 4.1.5).
+condition on the multi-tenant decision (task 4.1.5). Decided on 2026-12-22: each customer
+gets a copy of their own, and the condition holds for each copy
+(`docs/decisions/4.1.5-one-copy-per-customer.md`).
 
 **Second half: real, and fixed.** A security failure closed one project to the caller.
 The model could then name another project and try again there. On the project owner's
