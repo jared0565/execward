@@ -1,7 +1,7 @@
 # The Formal profile's records: AI policy, roles, objectives and internal audit plan
 
-Task G.9. Drafted 2026-12-22. **Drafts for the project owner to approve. Not approved, not
-in force, and not legal advice.**
+Task G.9. **Approved by the project owner on 2026-12-22 and in force from that day. Not legal
+advice.** Drafted by AI the same day.
 
 The owner chose the Formal governance profile when setting ExecWard up. The PRD says that
 Formal runs the same security controls as the other profile and asks for more paperwork:
@@ -17,17 +17,17 @@ Each by option question, on 2026-12-22.
 
 | Question | The owner's answer |
 |---|---|
+| Whether to approve the policy, the roles, the objectives and the audit plan | "Approve and merge (Recommended)". The question set out the twelve rules in short, and said that one of them, telling clients, is not fully met yet and that this file is public |
 | Who does the internal audit, since nobody can independently audit their own work | "You, with my help (Recommended)". A working session gathers the evidence and writes the report. The owner reads it, decides on each finding and signs it. The report says that it is not independent |
 | When the next incident drill and the first audit are | "Late February (Recommended)". Both in the last week of February 2027, then every quarter |
 | Whether to name a stand-in for when the owner cannot be reached | "None for now (Recommended)". There is none, and the owner accepts that while they are the only user. It is to be settled before the first paying client (task G.31) |
 
 ## What only the owner can still decide
 
-| # | Question | What this draft assumes until then |
+| # | Question | What this file assumes until then |
 |---|---|---|
-| 1 | Approve, change or reject the policy in Part 1 | Not in force |
-| 2 | The business's name | **[your business name]** |
-| 3 | Whether to check this file against the text of ISO/IEC 42001 | Not before a client asks for it |
+| 1 | The business's name | **[your business name]** |
+| 2 | Whether to check this file against the text of ISO/IEC 42001 | Not before a client asks for it |
 
 ## Part 1: AI policy
 
@@ -56,7 +56,8 @@ working session has to keep to it.
 **What the policy does not promise.** That a result is right, that an attack cannot succeed,
 or that a person has looked at each run.
 
-**Review.** At each internal audit, and whenever a rule above stops being true.
+**Review.** At each internal audit, and whenever a rule above stops being true. The owner
+approves each change to the rules.
 
 ## Part 2: Roles
 
@@ -140,7 +141,7 @@ starts with the last one's findings.
 
 - Written by AI from the repository's records, and checked against the code where Part 1 says
   "In code". That check was a reading, not a test. It was not an audit.
-- The readings in Part 3 are the last ones on record. None was taken for this draft.
+- The readings in Part 3 are the last ones on record. None was taken for this file.
 - Some figures come from invented data and one small model from each provider.
 - The paid review by a person (task G.10) has not been done. The owner decided on 2026-11-29
   that it comes before the first paying client and before any real client data
