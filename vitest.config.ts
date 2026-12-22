@@ -7,5 +7,11 @@ export default defineConfig({
     // Before any test file: on Windows the test command caps its own memory, and so that of
     // everything it starts, the local Workers runtime among them (task G.20).
     globalSetup: ["test/memory-cap.setup.ts"],
+    // The runner's own limits are five seconds for a test and ten for a step before or after
+    // tests. On a loaded machine that is too few for this suite: at the push gate, a test
+    // that takes 22 milliseconds alone was given up at five seconds (2026-12-21). A test
+    // that hangs still fails; it takes thirty seconds to say so. test/suite-limits.test.ts.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });

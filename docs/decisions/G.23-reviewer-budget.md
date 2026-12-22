@@ -70,6 +70,35 @@ Locally. Nothing reached a model or Cloudflare.
 - The counters for the present windows are not reset by this. Spend already counted in a
   window stays counted against the new cap; it is far under it.
 
+## A second change in the same pull request: how long the runner waits for a test
+
+The first try at this pull request was stopped at the push gate, by a test that has
+nothing to do with it.
+
+- **What happened.** The check chain's own run of the whole suite passed: 2,076 tests.
+  The push gate then ran the suite again, beside its other checks, and one test was
+  given up at five seconds: "refuses another repository, a project with no grant, and a
+  label that is not plain" (`test/label-write-route.test.ts`). Nothing was pushed, so
+  nothing was merged or deployed.
+- **What that test is.** It works in memory, with GitHub made up. Alone it takes 22
+  milliseconds. Nothing in it waits for anything.
+- **What was measured.** The whole suite, run once beside the type check and the linter,
+  as the gate may run it: all 2,076 passed, and that test took 461 milliseconds, and its
+  neighbour 529 against 72. Twenty times slower, in the half minute when six local
+  runtimes start. That one run did not reach five seconds; the gate's did.
+- **So the cause is the load, not the test or this change.** The runner gives a test
+  five seconds and a step before or after tests ten, unless told otherwise. Those figures
+  had already failed one sound step here the day before: the one in task G.22's test,
+  which was given four minutes of its own.
+- **What was changed.** `vitest.config.ts` gives a test and a step thirty seconds each.
+  `test/suite-limits.test.ts` holds the two figures, and was seen to fail first. A test
+  made for the purpose, which waits six seconds, was given up at five before the change
+  and passed after it; it was then deleted.
+- **What it costs.** A test that hangs still fails. It takes thirty seconds to say so,
+  not five. Tests that time something themselves are not touched.
+- **What it does not show.** That thirty seconds is always enough. The slowest stall
+  seen is a little over five seconds, once.
+
 ## On Cloudflare
 
 `src/limits.ts` is on the list of files that make a run of the sandbox tests on
