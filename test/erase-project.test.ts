@@ -36,7 +36,7 @@ describe("deleting one project's records on request (FR-21, the client notice)",
     // Nothing of the project's is left in either store.
     expect(JSON.stringify([...escalations.items.values()])).not.toContain(SECRET_FIGURE);
     expect([...escalations.items.keys()]).toEqual([kept.id]);
-    expect(audit.entries.filter((entry) => entry.project === "acme" && entry.kind !== "project_logs_deleted").every((entry) => entry.content === null)).toBe(true);
+    expect(audit.entries.filter((entry) => entry.project === "acme" && !entry.kind.startsWith("project_logs_delet")).every((entry) => entry.content === null)).toBe(true);
     expect(JSON.stringify(audit.entries)).not.toContain(SECRET_FIGURE);
     expect(audit.entries.find((entry) => entry.runId === "run-2" && entry.kind === "run_started")?.content).toContain("kept");
 
@@ -71,5 +71,61 @@ describe("deleting one project's records on request (FR-21, the client notice)",
     expect(await eraseProjectRecords(deps, "acne", "asked")).toEqual({ entriesErased: 0, queueItemsRemoved: 0, changed: false });
     expect(audit.entries).toHaveLength(1);
     expect(audit.entries[0]?.content).not.toBeNull();
+  });
+});
+
+describe("what a deletion leaves in the log about itself (task G.30)", () => {
+  /** A project with one log entry and one closed queue item, and a log whose writes can be made to fail. */
+  async function ready() {
+    const made = setup();
+    await made.log.record({ kind: "run_started", runId: "run-1", project: "acme", body: { script: SECRET_FIGURE } });
+    await made.queue.raise({ trigger: "repeated_failure", project: "acme", runId: "run-1" });
+    made.advance(5 * HOUR);
+    await made.queue.expire();
+    const about = () => made.audit.entries.filter((entry) => entry.kind.startsWith("project_logs_delet")).map((entry) => ({ kind: entry.kind, body: JSON.parse(entry.content ?? "null") as unknown }));
+    const text = made.audit.entries.filter((entry) => entry.project === "acme").length;
+    return { ...made, about, text };
+  }
+
+  it("says that it starts, with the reason and what it found, before anything is removed", async () => {
+    const { deps, audit, escalations, about, text } = await ready();
+    const seen: unknown[] = [];
+    const watched = {
+      ...deps,
+      audit: { ...audit, eraseProject: async (project: string) => (seen.push(["log", about().length]), audit.eraseProject(project)) },
+      escalations: { ...escalations, remove: async (id: string) => (seen.push(["queue", about().length]), escalations.remove(id)) },
+    };
+    await eraseProjectRecords(watched, "acme", "asked");
+    expect(seen).toEqual([["queue", 1], ["log", 1]]);
+    expect(about()).toEqual([
+      { kind: "project_logs_deletion_started", body: { by: ERASE_ACTOR, reason: "asked", entriesFound: text, queueItemsFound: 1 } },
+      { kind: "project_logs_deleted", body: { by: ERASE_ACTOR, reason: "asked", entriesErased: text, queueItemsRemoved: 1 } },
+    ]);
+  });
+
+  it("leaves its start in the log, with the reason, when it is cut off after the text is gone", async () => {
+    const { deps, audit, about, text } = await ready();
+    const cut = { ...deps, audit: { ...audit, eraseProject: async (project: string) => (await audit.eraseProject(project), Promise.reject(new Error("the connection was lost"))) } };
+    await expect(eraseProjectRecords(cut, "acme", "asked by email")).rejects.toThrow("the connection was lost");
+    expect(JSON.stringify(audit.entries)).not.toContain(SECRET_FIGURE);
+    expect(about()).toEqual([{ kind: "project_logs_deletion_started", body: { by: ERASE_ACTOR, reason: "asked by email", entriesFound: text, queueItemsFound: 1 } }]);
+  });
+
+  it("still removes closed queue items when the log's text has already aged out", async () => {
+    const { deps, audit, escalations, about } = await ready();
+    // Text goes after 7 days, a closed item after 90.
+    await audit.expireContent(new Date(START + 6 * HOUR).toISOString());
+    expect(await eraseProjectRecords(deps, "acme", "asked")).toEqual({ entriesErased: 0, queueItemsRemoved: 1, changed: true });
+    expect(escalations.items.size).toBe(0);
+    expect(about().map((entry) => entry.kind)).toEqual(["project_logs_deletion_started", "project_logs_deleted"]);
+  });
+
+  it("deletes nothing when its start cannot be written", async () => {
+    const { deps, audit, escalations } = await ready();
+    const before = JSON.stringify(audit.entries);
+    const silent = { ...deps, log: { record: async () => Promise.reject(new Error("the log is down")) } };
+    await expect(eraseProjectRecords(silent, "acme", "asked")).rejects.toThrow(new EraseRefused("the audit log could not be written, so nothing was deleted"));
+    expect(JSON.stringify(audit.entries)).toBe(before);
+    expect(escalations.items.size).toBe(1);
   });
 });

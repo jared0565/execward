@@ -76,6 +76,9 @@ the two, the records are gone and no entry says so, and running it again finds n
 delete and writes none. It is one step in a command run by hand, so whoever runs it sees it
 fail. Writing the entry first would need a second one for the outcome. Not decided.
 
+**Changed later the same day** (task G.30, `docs/decisions/G.30-deletion-leaves-its-record.md`): the deletion now writes one entry
+before it removes anything and one after.
+
 ## On Cloudflare
 
 Nothing here touches the sandbox or what it loads, so this change makes no run due.

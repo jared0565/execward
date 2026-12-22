@@ -81,7 +81,7 @@ const ERASE = ["--project", "acme", "--yes", "--reason", "asked on 2026-12-22"];
 describe("deleting a project's records, as a command (project:erase)", () => {
   it("control: a whole command reaches the database it names, and says when there is nothing to delete", async () => {
     const ended = await start("erase-project", [...ERASE, "--database", "execward-test"]);
-    expect(ended.output).toContain('Nothing to delete: "execward-test" holds no log text and no queue items for project "acme"');
+    expect(ended.output).toContain('Nothing to delete: "execward-test" holds no log text from the work of project "acme"');
     expect(ended.code).toBe(0);
     expect(ended.databases.length).toBeGreaterThan(0);
     expect(new Set(ended.databases)).toEqual(new Set(["execward-test"]));

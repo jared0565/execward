@@ -46,7 +46,7 @@ async function world() {
   const said: string[] = [];
   const everything = (): string => JSON.stringify([sqlite.prepare("SELECT * FROM audit_log ORDER BY seq").all(), sqlite.prepare("SELECT * FROM escalations ORDER BY id").all()]);
   const command = (...args: string[]): Promise<number> => eraseCommand(args, { runnerFor: (database) => (asked.push(database), sql), now: () => now, say: (line) => void said.push(line) });
-  return { command, asked, said, everything, queue };
+  return { command, asked, said, everything, queue, log };
 }
 
 describe("the command that deletes a project's records", () => {
@@ -60,6 +60,23 @@ describe("the command that deletes a project's records", () => {
     expect(everything()).toContain("text of other");
     expect(everything()).toContain("error of other");
     expect(everything()).toContain("asked on 2026-12-22");
+  });
+
+  it("keeps what an earlier deletion of the same project wrote down, and finds nothing left to delete", async () => {
+    const { command, said, everything, log } = await world();
+    expect(await command("--project", "acme", "--yes", "--reason", "first request")).toBe(0);
+    const after = everything();
+    said.length = 0;
+    expect(await command("--project", "acme", "--yes", "--reason", "second request")).toBe(0);
+    expect(said[0]).toMatch(/^Nothing to delete: /);
+    expect(everything()).toBe(after);
+    // Work done since then goes, and only that.
+    await log.record({ kind: "run_started", runId: "run-3", project: "acme", body: { script: "text of acme" } });
+    expect(await command("--project", "acme", "--yes", "--reason", "third request")).toBe(0);
+    expect(said.at(-2)).toBe('DELETED. Project "acme" on "execward": the text of 1 audit log entries and 0 queue items.');
+    expect(everything()).not.toContain("text of acme");
+    expect(everything()).toContain("first request");
+    expect(everything()).toContain("third request");
   });
 
   it("changes nothing without --yes, and asks no database", async () => {

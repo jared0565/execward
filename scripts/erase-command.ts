@@ -51,9 +51,9 @@ export async function eraseCommand(args: readonly string[], { runnerFor, now, sa
     const result = await eraseProjectRecords({ audit, log: auditLog(audit, now), escalations: d1EscalationStore(db) }, project, reason);
     if (result.changed) {
       say(`DELETED. Project "${project}" on "${database}": the text of ${result.entriesErased} audit log entries and ${result.queueItemsRemoved} queue items.`);
-      say("An audit log entry was written. The entries' outline stays for up to 90 days, and the daily backups hold the text for up to 7 days more.");
+      say("The audit log says when it started, when it was done, and why. The entries' outline stays for up to 90 days, and the daily backups hold the text for up to 7 days more.");
     } else {
-      say(`Nothing to delete: "${database}" holds no log text and no queue items for project "${project}". Check the name. Nothing was changed.`);
+      say(`Nothing to delete: "${database}" holds no log text from the work of project "${project}" and no queue items of it. Check the name. Nothing was changed.`);
     }
     return 0;
   } catch (error) {
