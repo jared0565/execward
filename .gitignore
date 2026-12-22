@@ -15,4 +15,7 @@ dist/
 
 # Raw eval run output; the findings go in docs/
 eval-results/
+
+# The model ledger's lock and half-written copy, if a run is cut off while writing
+docs/governance/model-spend.json.*
 sbom.cdx.json

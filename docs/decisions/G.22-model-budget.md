@@ -2,7 +2,9 @@
 
 **Status: built on 2026-12-20, on the project owner's answers to three option questions
 that day. Nothing was run that bills. The part of a script that enters a run and reports
-it has not been taken through a paid call: see "What it does not show".**
+it has not been taken through a paid call: see "What it does not show". Five faults found
+in it since were fixed on 2026-12-22 (task G.24,
+`docs/decisions/G.24-spending-guard-findings.md`); the places below that they change say so.**
 
 ## Why
 
@@ -64,14 +66,15 @@ gave the same four as the only ones that can call a paid model.
 | `scripts/sandbox-review.ts`, the review of our own code | `--cap`, required | OpenAI |
 | `scripts/eval-suite.ts`, the evaluations | `--cap`, required. A run carried on with `--resume` is entered for what it has left to spend | OpenRouter; Anthropic or OpenAI where a run falls back, or with `--direct-route` |
 | `scripts/app-real-run.ts`, the test app with real models | `--cap`, $1 at most | OpenRouter, or Anthropic and OpenAI with `--direct` |
-| `scripts/eval-one.ts`, a one-task trial | None of its own. Counted at $0.05 until it reports | OpenRouter, Anthropic, OpenAI |
+| `scripts/eval-one.ts`, a one-task trial | $0.05, since task G.24. Until then it had none, and was only counted at that | OpenRouter, Anthropic, OpenAI |
 
 A dry run sends nothing and is not checked. In the two scripts that also reach
 Cloudflare, the budget is looked at before the approval for the Cloudflare run is: it
 is a file read, and it costs nothing to refuse early.
 
 **For the tests only:** `EXECWARD_MODEL_LEDGER` names another ledger to read and write,
-so that no test writes the repository's. A script that is given it says so in its first
+so that no test writes the repository's. Since task G.24 it is refused when a model key is
+set, so a run that can pay is always counted here. A script that is given it says so in its first
 line: `MODEL LEDGER: <the file> (not the repository's, by EXECWARD_MODEL_LEDGER)`.
 
 ## What was checked
@@ -124,8 +127,7 @@ own; with the same spent ledger, all 17 pass.
   functions a script calls for it are tested; the four places that call them are read,
   not run. The first paid run is the first real proof, and its entry is to be read
   before it is committed.
-- **It is a count, not a lock.** Anyone who can edit the file, or set the variable, can
-  get past it. It keeps a session from spending past the budget by not noticing.
+- **It is a count, not a lock.** Anyone who can edit the file can get past it. It keeps a session from spending past the budget by not noticing.
 - **Amounts are a script's own count** from the tokens the provider reported, at list
   price or as the route reported its cost. They are not checked against a bill.
 - **A run that does not report stays at its whole cap.** That includes a call the
@@ -134,10 +136,8 @@ own; with the same spent ledger, all 17 pass.
 - **The cap of the evaluations and of the test app is looked at between runs**, not
   inside one, as before this task. A run can end a little past its cap. What it spent is
   entered as it was.
-- **`scripts/eval-one.ts` is counted at $0.05 and does not stop itself there.** It is one
-  task on two models, a hundred times under that figure when last run.
-- **Two scripts started in the same instant** could both read the ledger before either
-  wrote. Each is asked for one at a time, so nothing was built against it.
+- Two limits written here on 2026-12-20 are gone since task G.24: `scripts/eval-one.ts`
+  now stops at $0.05, and two scripts can no longer write the ledger at the same time.
 - **The reviewer on production is not in this ledger.** It keeps its own caps in code
   (`VERIFICATION_BUDGET` in `src/limits.ts`: $1 a day and $10 a month when this was
   written, lowered the same day by task G.23), and its use is read from production's own

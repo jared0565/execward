@@ -23,7 +23,8 @@
  * This does not replace asking the owner before each paid run
  * (docs/governance/spend-log.md). It is the sum that the asking did not have.
  */
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 /** US dollars a month. The project owner's figure, 2026-12-20. It is the owner's to change. */
 export const MODEL_BUDGET_USD_A_MONTH = 5;
@@ -31,8 +32,14 @@ export const MODEL_BUDGET_USD_A_MONTH = 5;
 /** The ledger, from the repository's root. */
 export const LEDGER_FILE = "docs/governance/model-spend.json";
 
-/** Names another ledger to read and write. The tests use it, so that they never write the repository's. */
+/**
+ * Names another ledger to read and write. The tests use it, so that they never write the
+ * repository's. It is refused when a model key is set: see `ledgerHere`.
+ */
 export const LEDGER_VARIABLE = "EXECWARD_MODEL_LEDGER";
+
+/** The keys the paid scripts use. With none of them set, no script can make a paid call. */
+export const MODEL_KEYS: readonly string[] = ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"];
 
 export interface ModelCall {
   /** When the run was entered, in UTC. */
@@ -102,11 +109,59 @@ export function readLedger(path: string): ModelLedger {
   return value as ModelLedger;
 }
 
+/** How long a run waits for another that is writing the ledger. A write takes a few milliseconds. */
+const LOCK_WAIT_MS = 10_000;
+
+const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code);
+/** Windows answers these for a moment while another process has the file open, or is removing it. */
+const BUSY = ["EPERM", "EBUSY", "EACCES"];
+
+/** Tries `work` until it succeeds, fails for a reason not in `reasons`, or `waitMs` is over. Waits without giving up the thread. */
+function patiently<T>(work: () => T, reasons: readonly string[], waitMs: number): T {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      return work();
+    } catch (error) {
+      if (!reasons.includes(codeOf(error)) || Date.now() >= until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
+/**
+ * Does one reading and writing of the ledger with no other run doing the same: two runs
+ * that both read it before either wrote would lose one of the two entries.
+ *
+ * The lock is a file beside the ledger that only one process can make. It is held for the
+ * write alone, never for the run. A run that finds it waits, and then refuses. It never
+ * removes a lock it did not make: a lock left by a run that was cut off is for a person.
+ */
+function alone<T>(path: string, waitMs: number, work: () => T): T {
+  const lock = `${path}.lock`;
+  try {
+    patiently(() => writeFileSync(lock, `process ${process.pid}, ${new Date().toISOString()}\n`, { flag: "wx" }), ["EEXIST", ...BUSY], waitMs);
+  } catch (error) {
+    if (codeOf(error) !== "EEXIST" && !BUSY.includes(codeOf(error))) throw error;
+    throw new Error(`The model ledger ${path} is being written by another run, and stayed so for ${waitMs / 1000} s. If no other run is going, remove ${lock} and try again.`, { cause: error });
+  }
+  try {
+    return work();
+  } finally {
+    patiently(() => rmSync(lock, { force: true }), BUSY, LOCK_WAIT_MS);
+  }
+}
+
 // Written beside the ledger and then moved over it, so that a run cut off while writing does not leave half a ledger.
+// The name cannot be guessed and must be new, so nothing that was put there first is written to.
 function writeLedger(path: string, ledger: ModelLedger): void {
-  const beside = `${path}.${process.pid}.tmp`;
-  writeFileSync(beside, `${JSON.stringify(ledger, null, 2)}\n`);
-  renameSync(beside, path);
+  const beside = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(beside, `${JSON.stringify(ledger, null, 2)}\n`, { flag: "wx" });
+    patiently(() => renameSync(beside, path), BUSY, LOCK_WAIT_MS);
+  } finally {
+    rmSync(beside, { force: true });
+  }
 }
 
 function spentMillionths(ledger: ModelLedger, now: Date): number {
@@ -140,36 +195,71 @@ export function roomFor(ledger: ModelLedger, now: Date, capUsd: number): Room {
 }
 
 /** Enters a run in the ledger at its whole cap, or throws when the month has no room for it. */
-export function reserve(path: string, run: Pick<ModelCall, "what" | "billedBy" | "capUsd">, now: Date): ModelCall {
-  const ledger = readLedger(path);
-  const room = roomFor(ledger, now, run.capUsd);
-  if (!room.ok) throw new Error(room.message);
-  // A run is found again by its time, so two entered in the same instant are set one millisecond apart.
-  let at = now.getTime();
-  while (ledger.calls.some((call) => Date.parse(call.at) === at)) at += 1;
-  const entry: ModelCall = { at: new Date(at).toISOString(), what: run.what, billedBy: run.billedBy, capUsd: run.capUsd, usd: run.capUsd, settled: false };
-  writeLedger(path, { ...ledger, calls: [...ledger.calls, entry] });
-  return entry;
+export function reserve(path: string, run: Pick<ModelCall, "what" | "billedBy" | "capUsd">, now: Date, waitMs = LOCK_WAIT_MS): ModelCall {
+  return alone(path, waitMs, () => {
+    const ledger = readLedger(path);
+    const room = roomFor(ledger, now, run.capUsd);
+    if (!room.ok) throw new Error(room.message);
+    // A run is found again by its time, so two entered in the same instant are set one millisecond apart.
+    let at = now.getTime();
+    while (ledger.calls.some((call) => Date.parse(call.at) === at)) at += 1;
+    const entry: ModelCall = { at: new Date(at).toISOString(), what: run.what, billedBy: run.billedBy, capUsd: run.capUsd, usd: run.capUsd, settled: false };
+    writeLedger(path, { ...ledger, calls: [...ledger.calls, entry] });
+    return entry;
+  });
 }
 
 /** Puts what a run spent in place of its cap. The amount is entered as it was, also when it is more than the cap. */
-export function settle(path: string, reserved: ModelCall, usd: number, evidence?: string): void {
+export function settle(path: string, reserved: ModelCall, usd: number, evidence?: string, waitMs = LOCK_WAIT_MS): void {
   if (!Number.isFinite(usd) || usd < 0) throw new Error("what a run spent is an amount of 0 or more");
-  const ledger = readLedger(path);
-  const index = ledger.calls.findIndex((call) => call.at === reserved.at && call.what === reserved.what && !call.settled);
-  const entered = ledger.calls[index];
-  if (entered === undefined) throw new Error(`the ledger holds no run waiting to report as ${reserved.what}, entered ${reserved.at}`);
-  const calls = [...ledger.calls];
-  calls[index] = { ...entered, usd: Number(usd.toFixed(6)), settled: true, ...(evidence === undefined ? {} : { evidence }) };
-  writeLedger(path, { ...ledger, calls });
+  alone(path, waitMs, () => {
+    const ledger = readLedger(path);
+    const index = ledger.calls.findIndex((call) => call.at === reserved.at && call.what === reserved.what && !call.settled);
+    const entered = ledger.calls[index];
+    if (entered === undefined) throw new Error(`the ledger holds no run waiting to report as ${reserved.what}, entered ${reserved.at}`);
+    const calls = [...ledger.calls];
+    calls[index] = { ...entered, usd: Number(usd.toFixed(6)), settled: true, ...(evidence === undefined ? {} : { evidence }) };
+    writeLedger(path, { ...ledger, calls });
+  });
+}
+
+/** Whether a run has spent its cap. A total that is not a number counts as spent: it must not let a run go on for ever. */
+export function capReached(spentUsd: number, capUsd: number): boolean {
+  return !(spentUsd < capUsd);
+}
+
+/**
+ * Runs the parts of a trial one after another, and starts none once the cap is reached.
+ * `run` gives what its part cost. The cap is looked at between parts, so the last one
+ * started can take the total past it.
+ */
+export async function untilCap<T>(capUsd: number, parts: readonly T[], run: (part: T) => Promise<number>): Promise<{ readonly spentUsd: number; readonly notStarted: number }> {
+  let spentUsd = 0;
+  let started = 0;
+  for (const part of parts) {
+    if (capReached(spentUsd, capUsd)) break;
+    started += 1;
+    spentUsd += await run(part);
+  }
+  return { spentUsd, notStarted: parts.length - started };
 }
 
 let saidWhichLedger = false;
 
-/** The ledger this process uses: the repository's, unless EXECWARD_MODEL_LEDGER names another. It says so when it is another. */
+/**
+ * The ledger this process uses: the repository's, unless EXECWARD_MODEL_LEDGER names
+ * another. It says so when it is another. A process that has a model key can pay, and a
+ * run that can pay is counted in the repository's ledger or not started.
+ */
 function ledgerHere(): string {
   const other = (process.env[LEDGER_VARIABLE] ?? "").trim();
   if (other === "") return LEDGER_FILE;
+  const key = MODEL_KEYS.find((name) => (process.env[name] ?? "") !== "");
+  if (key !== undefined) {
+    throw new Error(
+      `Cannot start: ${LEDGER_VARIABLE} names another ledger, and ${key} is set. A run that can pay is counted in the repository's own ledger, ${LEDGER_FILE}. Nothing was sent. Take ${LEDGER_VARIABLE} out of the environment.`,
+    );
+  }
   if (!saidWhichLedger) console.log(`MODEL LEDGER: ${other} (not the repository's, by ${LEDGER_VARIABLE})`);
   saidWhichLedger = true;
   return other;
@@ -191,14 +281,27 @@ export function checkModelBudgetOrExit(capUsd: number): void {
   }
 }
 
-/** Steps 2 and 3, for a command: enters the run at its whole cap, and gives back the way to report what it spent. */
-export function startModelSpend(run: Pick<ModelCall, "what" | "billedBy" | "capUsd">): { settle(usd: number, evidence?: string): void } {
+/**
+ * Steps 2 and 3, for a command: enters the run at its whole cap, and gives back the way to
+ * report what it spent. When that cannot be entered, it throws with the amount, so that it
+ * is not lost, and the entry stays at its cap.
+ */
+export function startModelSpend(run: Pick<ModelCall, "what" | "billedBy" | "capUsd">, waitMs = LOCK_WAIT_MS): { settle(usd: number, evidence?: string): void } {
   const path = ledgerHere();
-  const entry = reserve(path, run, new Date());
+  const entry = reserve(path, run, new Date(), waitMs);
   console.log(`model budget: this run is entered in ${path} at its cap of ${dollars(micros(run.capUsd))}, until it reports what it spent.`);
   return {
     settle(usd, evidence) {
-      settle(path, entry, usd, evidence);
+      try {
+        settle(path, entry, usd, evidence, waitMs);
+      } catch (error) {
+        const amount = Number.isFinite(usd) ? dollars(micros(usd)) : "an amount that is not a number";
+        throw new Error(
+          `This run spent ${amount}, and that could not be entered. Its entry in ${path} stays at its cap of ${dollars(micros(run.capUsd))} until a person enters it. ` +
+            (error instanceof Error ? error.message : String(error)),
+          { cause: error },
+        );
+      }
       const now = new Date();
       console.log(
         `model budget: ${dollars(micros(usd))} entered for this run. On record for ${monthOf(now)}: ${dollars(spentMillionths(readLedger(path), now))} of ${dollars(micros(MODEL_BUDGET_USD_A_MONTH))}. ` +

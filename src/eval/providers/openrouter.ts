@@ -134,7 +134,9 @@ export function openRouterProvider(options: OpenRouterProviderOptions): ModelPro
           // completion_tokens, as it is billed.
           inputTokens: usage.prompt_tokens,
           outputTokens: usage.completion_tokens,
-          ...(usage.cost === undefined ? {} : { reportedCostUsd: usage.cost }),
+          // A cost that is not an amount is not taken: the run is then counted at list price,
+          // where it would have been counted at nothing, or the total would not be a number.
+          ...(typeof usage.cost === "number" && Number.isFinite(usage.cost) && usage.cost >= 0 ? { reportedCostUsd: usage.cost } : {}),
         },
       };
     },
