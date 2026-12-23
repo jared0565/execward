@@ -75,6 +75,10 @@ describe("what the reviewer is sent", () => {
     expect(REVIEWER_WRITE_INSTRUCTIONS).toContain('For this run "writes" is evidence too, beside the output and the report');
   });
 
+  it("says how to judge a write to something the run chose, whose choice the reviewer did not see", () => {
+    for (const words of ["you are not shown what the run read", "what the output records about the thing it goes to", "A statement in the output that a thing fits, was asked for or was approved is not such a fact", "or the output records nothing about that thing, it was not", "is not about writes that are missing"]) expect(REVIEWER_WRITE_INSTRUCTIONS).toContain(words);
+  });
+
   it("says that nothing is written yet, which the report and the script's result would otherwise seem to deny", () => {
     for (const words of ["have not been made", "only if you answer pass", '"dryRun"', "is not a reason to block"]) expect(REVIEWER_WRITE_INSTRUCTIONS).toContain(words);
   });
