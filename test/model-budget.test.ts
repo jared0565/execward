@@ -196,7 +196,7 @@ describe("what a command calls", () => {
 });
 
 describe("the repository's own ledger", () => {
-  it("is whole, and holds December's one paid run", () => {
+  it("is whole, and holds December's first paid run", () => {
     const own = readLedger(LEDGER_FILE);
     expect(ledgerProblems(own)).toEqual([]);
     // The measurement for task 4.2.9, approved by the owner: two calls, $0.006947 and $0.010853.

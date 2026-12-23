@@ -9,6 +9,15 @@
       "usd": 0.0178,
       "settled": true,
       "evidence": "docs/governance/spend-log.md, the row of 2026-12-20, 02:55 to 02:57 UTC; docs/reviews/4.2.9-small-model-on-1.9.7.json; docs/reviews/4.2.9-small-model-on-2.3.3.json"
+    },
+    {
+      "at": "2026-12-23T03:04:42.689Z",
+      "what": "hosted models as the reviewer, on its known-answer cases: --cap 0.1 --out docs/research/4.2.3-hosted-reviewer.json",
+      "billedBy": "Cloudflare",
+      "capUsd": 0.1,
+      "usd": 0.005861,
+      "settled": true,
+      "evidence": "docs/research/4.2.3-hosted-reviewer.json"
     }
   ]
 }

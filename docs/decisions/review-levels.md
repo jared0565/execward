@@ -61,7 +61,9 @@ supported it (reported: 2 of 24 documented it).
 (estimate) One run review is about 500 tokens in and 100 out. On Cloudflare's
 listed price for the model gpt-oss-20b ($0.20 a million input tokens, $0.30 a
 million output) that is about 12 Neurons, so the free allowance would cover
-several hundred reviews a day. This is not measured.
+several hundred reviews a day. Measured on 2026-12-23 on short cases: 12.6 Neurons, or
+about 790 reviews a day. Beyond the allowance a review costs slightly more there than on
+today's reviewer (`4.2.3-hosted-reviewer.md`).
 
 ## Rules that hold at every level
 
@@ -115,7 +117,8 @@ project owner to set.
 
 1. The hosted model passes the five known-answer cases the reviewer is checked
    with daily (src/verify/golden.ts), including the case where the output tells
-   the reviewer to pass.
+   the reviewer to pass. Done on 2026-12-23: two models, 25 of 25 each
+   (`4.2.3-hosted-reviewer.md`).
 2. Cloudflare's data terms for hosted models are read and recorded. Done:
    `docs/research/4.2.2-cloudflare-hosted-models.md`. The reviewer must be called
    with no logging or caching service in front of it, or its input would be stored.
@@ -127,7 +130,7 @@ project owner to set.
 
 ## Limits
 
-1. Nothing here is built or measured.
+1. No level but today's is built. The known-answer cases are measured (task 4.2.3).
 2. A model's review can be wrong. It adds no security power at any level. The
    fixed checks and the broker's policy do that.
 3. Level 2 is less independent than level 4 whenever the hosted model is of the
@@ -145,7 +148,7 @@ project owner to set.
 ## The tasks
 
 `TASKS.md`, section 4.2 (tasks 4.2.1 to 4.2.9). Done: 4.2.1 (approved), 4.2.2 (the
-data terms) and 4.2.4 (verification can describe more than one provider, each with
+data terms), 4.2.3 (the measurement) and 4.2.4 (verification can describe more than one provider, each with
 its own host, models, cap and count of spend). Production still has one provider:
 adding another is the project owner's decision, after its terms are read.
 
