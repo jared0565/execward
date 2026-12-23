@@ -64,9 +64,15 @@ description of the `code` tool is the same, word for word.
    `get_issue` is sensitive. To refuse only that call, and let the run go on, would leak nothing
    either, since the tool is never asked. That is milder and is the owner's to choose, before
    the first tool that writes is allowed.
-4. **A client cannot see which tools the rule is about.** `describe` shows a tool's tier and data
-   class, and neither whether it is sensitive nor whether it sends data out. That is to be
-   settled in step 4 of `3.1.3-first-write-tool.md`.
+4. **A client is told which tools the rule is about only once it can break it.** Since later the
+   same day `describe` marks a sensitive tool (`sensitive: true`) and one that sends data out
+   (`sendsDataOut: true`), but only in a run that could call a tool of the second kind. No run
+   can today, so its answers are what they were (`test/describe-says-what-leaves.test.ts`). A
+   script that never asks `describe` learns of the rule by breaking it. What the marks mean is
+   told only once a tool that writes is listed. A tool that reads and sends data out would
+   bring the marks without that text; whoever lists the first one must add it. The same small
+   model looked at the marks before they were merged, for $0.0030, and found nothing
+   (`docs/reviews/3.1.3-describe-marks-review.json`).
 5. **A listed destination need not be where the data goes** (finding F4 of
    `docs/reviews/3.1.3-wiring-review.md`). The exception for listed destinations now works in
    both orders and has the same hole in both. It cannot be reached while every list is empty.

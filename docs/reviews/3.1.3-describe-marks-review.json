@@ -1,0 +1,24 @@
+{
+  "model": "gpt-6-luna",
+  "status": "completed",
+  "files": [
+    "docs/decisions/3.1.3-first-write-tool.md",
+    "docs/decisions/G.35-nothing-out-with-private-data.md",
+    "src/broker/broker.ts",
+    "src/code-tool/description.ts"
+  ],
+  "inputTokens": 18021,
+  "outputTokens": 2310,
+  "costUsd": 0.0029571000000000003,
+  "review": {
+    "summary": "No exploitable flaw found in the changed code. The broker change adds conditional `describe` metadata and factors an existing script-availability check into a helper; it does not weaken the runtime policy or data-flow checks.",
+    "findings": [],
+    "checked_and_sound": [
+      "In `src/broker/broker.ts`, `openToScripts` preserves the prior predicate used by `search` and `describe`; runtime tool calls still independently check policy, tier, data-class cap, and other controls.",
+      "In `src/broker/broker.ts`, a failed `store.list()` in `canSendOut` suppresses descriptive markings only. It does not alter whether a call is permitted or the runtime data-flow enforcement.",
+      "The added `describe` markings are limited to tools available under the run's script-access and data-class rules; they do not expose tool results or credentials.",
+      "The changed guidance in `src/code-tool/description.ts` does not itself grant tool access or bypass broker checks."
+    ],
+    "not_reviewable_from_source": []
+  }
+}
