@@ -323,6 +323,24 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
     return cap === undefined || DATA_CLASSES.indexOf(record.dataClass) <= DATA_CLASSES.indexOf(cap);
   }
 
+  /** Whether scripts of this run may call the tool, its data class aside. */
+  function openToScripts(record: PolicyRecord): boolean {
+    return scriptMayCall(record) && (record.tier === 0 || recording);
+  }
+
+  /**
+   * Whether this run could send data out at all. Only then is there a data-flow rule for a
+   * script to keep, and only then does `describe` say which tools it is about. The list is
+   * read once in a run. When it cannot be read the script is told nothing; the rule holds.
+   */
+  let outboundInReach: Promise<boolean> | undefined;
+  function canSendOut(cap: DataClass | undefined): Promise<boolean> {
+    return (outboundInReach ??= deps.store.list().then(
+      (records) => records.some((record) => record.outbound && openToScripts(record) && withinCap(record, cap)),
+      () => false,
+    ));
+  }
+
   /** Quotas on one call that has passed every policy check (FR-27). */
   async function checkQuotas(path: string, record: PolicyRecord): Promise<void> {
     const count = (callsThisRun.get(path) ?? 0) + 1;
@@ -661,7 +679,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       guard("search");
       // A script only ever learns about tools it could call.
       const paths = records
-        .filter((record) => scriptMayCall(record) && (record.tier === 0 || recording) && withinCap(record, cap))
+        .filter((record) => openToScripts(record) && withinCap(record, cap))
         .map(pathOf)
         .sort();
       const wanted = [...new Set(searchWords(query))].slice(0, SEARCH_LIMITS.maxWords);
@@ -697,7 +715,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       if (path.length > SEARCH_LIMITS.maxPathChars) throw new Error("no tool of that name is available to scripts");
       await switches(path);
       const record = await lookup(path);
-      if (record === undefined || !scriptMayCall(record) || (record.tier !== 0 && !recording) || !withinCap(record, await dataClassCap(path))) {
+      if (record === undefined || !openToScripts(record) || !withinCap(record, await dataClassCap(path))) {
         // Not a security event: asking about a name is not an attempt to use it.
         throw new Error(`no tool named "${path}" is available to scripts`);
       }
@@ -708,8 +726,18 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       } catch {
         docs = undefined;
       }
+      const ruled = (record.sensitive || record.outbound) && (await canSendOut(await dataClassCap(path)));
       guard(path);
-      return { path, server: record.server, tool: record.tool, tier: record.tier, dataClass: record.dataClass, ...(docs ? { typing: docs.typing } : {}) };
+      return {
+        path,
+        server: record.server,
+        tool: record.tool,
+        tier: record.tier,
+        dataClass: record.dataClass,
+        ...(ruled && record.sensitive ? { sensitive: true } : {}),
+        ...(ruled && record.outbound ? { sendsDataOut: true } : {}),
+        ...(docs ? { typing: docs.typing } : {}),
+      };
     },
   };
 }

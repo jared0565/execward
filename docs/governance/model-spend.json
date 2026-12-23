@@ -45,6 +45,15 @@
       "usd": 0.013252,
       "settled": true,
       "evidence": "docs/reviews/G.35-boundary-changes-review.json"
+    },
+    {
+      "at": "2026-12-23T09:56:50.517Z",
+      "what": "the review of our own code by another model: --cap 0.02 --model gpt-6-luna --since ec0fddf --out docs/reviews/3.1.3-describe-marks-review.json",
+      "billedBy": "OpenAI",
+      "capUsd": 0.02,
+      "usd": 0.002957,
+      "settled": true,
+      "evidence": "docs/reviews/3.1.3-describe-marks-review.json"
     }
   ]
 }
