@@ -39,7 +39,7 @@ export const LEDGER_FILE = "docs/governance/model-spend.json";
 export const LEDGER_VARIABLE = "EXECWARD_MODEL_LEDGER";
 
 /** The keys the paid scripts use. With none of them set, no script can make a paid call. */
-export const MODEL_KEYS: readonly string[] = ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"];
+export const MODEL_KEYS: readonly string[] = ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "EXECWARD_WORKERS_AI_TOKEN"];
 
 export interface ModelCall {
   /** When the run was entered, in UTC. */
