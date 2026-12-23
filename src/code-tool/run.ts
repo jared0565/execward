@@ -704,6 +704,8 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
       ...(output.status === "completed" ? { result: output.result } : {}),
       ...(output.status === "completed" || output.status === "error" ? { logs: output.logs ?? [] } : {}),
       ...(output.status === "error" ? { errorMessage: output.error.message } : {}),
+      // Only the writes that could still go out: those of a run that failed or whose content is withheld do not.
+      ...(output.status === "completed" && !masked ? { writes: (host.writes ?? []).map((write) => write.argsJson) } : {}),
       read,
       allowed,
       masked,

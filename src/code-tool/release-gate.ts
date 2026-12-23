@@ -5,6 +5,10 @@
  * exactly what would be sent. A failed check withholds the reply, and nothing
  * later can overrule it: there is no input that turns a fail into a pass.
  *
+ * The writes a script asked for go out too, and further than the reply does: to the tool,
+ * and first to the reviewer or the owner. They are searched for secrets here with the
+ * rest, so a set that holds one goes to none of them (task G.34).
+ *
  * What code cannot decide (is this summary right? does it meet the criteria
  * the request set?) is for an independent reviewer (FR-48, Phase 2). Until
  * one exists, a reply that passes the fixed checks is released and marked
@@ -32,6 +36,8 @@ export interface GateInput {
   readonly result?: unknown;
   readonly logs?: readonly string[];
   readonly errorMessage?: string;
+  /** The arguments of each write that would be sent, as the text that would be sent. */
+  readonly writes?: readonly string[];
   /** The highest class the run read, what the project may return, and whether content was withheld. */
   readonly read: DataClass | undefined;
   readonly allowed: DataClass;
@@ -76,7 +82,9 @@ export function releaseGate(input: GateInput): GateVerdict {
   // Secret scan: over everything a script could have written into the reply.
   const written = [resultText ?? "", ...(input.logs ?? []), input.errorMessage ?? ""].join("\n");
   const secret = secretIn(written);
+  const secretWrite = secretIn((input.writes ?? []).join("\n"));
   if (secret !== undefined) fail("secret_scan", "policy_denied", `it contains what looks like ${secret}`);
+  else if (secretWrite !== undefined) fail("secret_scan", "policy_denied", `a write the script asked for contains what looks like ${secretWrite}`);
   else checks.push({ name: "secret_scan", passed: true });
 
   // Data class: content above the project's class must already have been withheld.
