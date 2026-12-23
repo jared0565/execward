@@ -134,8 +134,9 @@ project owner to set.
    same family as the model that did the work. Nothing stops a subscriber's client
    from using that family.
 4. The prices are as read on one day and will change.
-5. Multi-tenant use, where subscribers share one ExecWard, is not decided (task
-   4.1.5). Plans mean little until it is.
+5. Subscribers do not share one ExecWard. Decided on 2026-12-22: each customer gets a
+   copy of their own (task 4.1.5, `docs/decisions/4.1.5-one-copy-per-customer.md`). A
+   plan and its review level belong to that copy.
 6. This does not replace the paid review by a person (task G.10) before any
    client's data.
 7. The per-client state of sampling was not confirmed from an official table; its
