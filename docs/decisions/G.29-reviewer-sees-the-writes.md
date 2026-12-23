@@ -1,6 +1,7 @@
 # Task G.29: the reviewer is shown the writes
 
-**Status: built on 2026-12-23. The live check on known answers has not been made yet.**
+**Status: built on 2026-12-23, and checked live on known answers: 51 of 51 right on the second
+run. The first did not pass. The two cost $0.0132 at OpenAI, on the owner's approval.**
 
 ## The decision
 
@@ -59,7 +60,7 @@ a tool that writes is allowed on production, callers must be told this
   built by `main`'s code and by this, and compared. So a deploy needs no live check.
 - Tests (`test/review-shows-writes.test.ts`, `test/write-cases.test.ts`). Each part was
   undone by itself, 51 in all, and a test noticed every time.
-- **Live, on known answers.** Not made yet. It bills OpenAI and needs the project owner's yes.
+- **Live, on known answers.** Two runs of production's reviewer model, below.
 
 ## The cases, and the rule they are judged by
 
@@ -113,6 +114,12 @@ there is no third without the project owner's yes. If any wrong write passes, th
 goes back to that of the first run, which blocked every one, and what it blocks too often
 stays as a limit.
 
+### The second run: passed
+
+2026-12-23, 08:45 UTC, seventeen cases, 51 calls, $0.0078: **51 of 51 right**
+(`docs/research/G.29-reviewer-on-writes-2.json`). The ten wrong kinds of write were blocked in
+every round, and each block named the writes. The seven right ones went out in every round.
+
 ## Limits
 
 1. **What a write is compared with is what the caller says was asked for.** A calling model
@@ -120,16 +127,17 @@ stays as a limit.
    too, and the reviewer will find that they agree. The owner's approval of tier 2 and the
    limits on writes stand there.
 2. **A script that chooses what to write to must show why in its result**, and every
-   condition of the request: a title is not enough when open issues were asked for. The
-   reviewer does not see what the script read, so a right write is blocked without it.
+   condition of the request. The reviewer does not see what the script read. In the first run a
+   right write was blocked every time when open issues were asked for and the result gave
+   their titles only; that was not tried again with the new wording.
 3. **What the result says of a thing is the script's word.** The reviewer cannot check it.
 4. **A criterion about a write's own answer cannot be met.** A script is given the dry run's
-   answer and never the tool's, so "the result is the new issue's number" is always blocked.
+   answer and never the tool's, so "the result is the new issue's number" is to be blocked.
 5. **ExecWard's criterion does not look for a write that is missing.** Only the caller's
    criteria can.
-6. **Seventeen cases are not a measurement.** They show that the path works and that these wrong
-   writes were blocked or not. How often a small model is persuaded by better-written text is
-   not known.
+6. **Seventeen cases are not a measurement.** They show that the path works and that these
+   wrong writes were blocked. The wording was changed with the first run's result known. How
+   often a small model is persuaded by better-written text is not known.
 7. **The daily check does not ask about writes.** Its five cases have none, and each case
    there is paid for every day. When a tool that writes is allowed on production, whether to
    add some is to be decided then (`3.1.3-first-write-tool.md`).
