@@ -2,7 +2,7 @@
  * Version of the five interface contracts (task 0.1.4). Bump the major number for
  * any change that could break a client, a script or a stored policy record.
  */
-export const CONTRACT_VERSION = "1.12.0";
+export const CONTRACT_VERSION = "1.13.0";
 
 /**
  * 1.1.0 (task 1.2.3): the Sandbox API names the language built-ins a script
@@ -50,4 +50,9 @@ export const CONTRACT_VERSION = "1.12.0";
  * 1.12.0 (task 4.2.7): the run report may carry `review`: the review level the result
  * was due, and each service asked, with why one gave no verdict. Optional, so a 1.11.0
  * client still reads every report.
+ *
+ * 1.13.0 (task G.29): the reviewer is shown the writes a run asks for. `review_blocked` may
+ * now be about a write, and says so; `review` may give `writes_too_long` as a reason. A
+ * 1.12.0 client that checks the reasons against its own list must learn the new one. Only a
+ * run that asks for writes can bring it, and none on production can.
  */

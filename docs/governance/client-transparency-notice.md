@@ -68,7 +68,7 @@ models.
 | Who | What they do | What they receive |
 |---|---|---|
 | Anthropic | Runs the AI model that writes the scripts and reads their results **[confirm: through an organisation account under the Commercial Terms, not a personal plan]** | The task, the script and its result |
-| OpenAI | Runs the second AI model that checks a result against written requirements **[confirm: an API account under business terms]** | The task's description, the requirements, the result and a summary of what the script did |
+| OpenAI | Runs the second AI model that checks a result against written requirements **[confirm: an API account under business terms]** | The task's description, the requirements, the result and a summary of what the script did. If the task changes something in another system: each change, before it is made |
 | Cloudflare | Runs the service and stores its records | Scripts, results and the record of each action |
 | GitHub | Holds the repositories the scripts read | Nothing new: it already holds this data |
 

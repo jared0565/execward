@@ -13,7 +13,7 @@
  * with its writes recorded.
  */
 import type { ErrorCode } from "../contracts/errors";
-import { scriptMayCall, type PolicyRecord } from "../contracts/policy";
+import { DATA_CLASSES, scriptMayCall, type DataClass, type PolicyRecord } from "../contracts/policy";
 import { canonicalJson } from "../registry/definition";
 
 /** How much one run may ask to write. The reasons are in docs/decisions/3.1.2-dry-run.md. */
@@ -79,6 +79,20 @@ export function compensationOf(write: Pick<PlannedWrite, "policy">): string | un
     return typeof words === "string" && words.trim() !== "" ? words : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The class of what a write holds: that of the tool it goes to, from the policy record as it
+ * stood when the call was checked. A record that does not say counts as the highest.
+ */
+export function dataClassOf(write: Pick<PlannedWrite, "policy">): DataClass {
+  const highest = DATA_CLASSES[DATA_CLASSES.length - 1] as DataClass;
+  try {
+    const named = (JSON.parse(write.policy) as { dataClass?: unknown } | null)?.dataClass;
+    return DATA_CLASSES.find((known) => known === named) ?? highest;
+  } catch {
+    return highest;
   }
 }
 
@@ -191,6 +205,21 @@ export function renderArguments(argsJson: string): string {
 }
 
 /** Why a change set may not be committed. The code is the error the run ends with. */
+/**
+ * The same arguments as values, for the reviewer (task G.29): a number stays a number and a
+ * text a text. Hidden characters are written as their codes here too, so that nothing in a
+ * write can be there without being seen.
+ */
+export function shownArguments(argsJson: string): unknown {
+  let text = "";
+  for (const character of argsJson) {
+    const code = character.codePointAt(0) ?? 0;
+    // In JSON such a character can only stand inside a text, where a backslash is written twice.
+    text += hidden(code) ? `\\\\u{${code.toString(16)}}` : character;
+  }
+  return JSON.parse(text) as unknown;
+}
+
 export interface ChangeSetProblem {
   readonly code: Extract<ErrorCode, "policy_denied" | "quota_exceeded" | "definition_changed">;
   /** Names tools and counts only: never an argument. */

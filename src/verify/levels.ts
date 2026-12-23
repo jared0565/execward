@@ -140,6 +140,8 @@ function gapOf(verdict: ReviewVerdict): ReviewGap | undefined {
       return "switched_off";
     case "output_cut":
       return "result_too_long";
+    case "writes_too_long":
+      return "writes_too_long";
     case "no_criteria":
       return "no_criteria";
     default:

@@ -126,6 +126,42 @@ async function run(calls: readonly (readonly [string, Record<string, unknown>])[
   return { output, sent, held, reviewed, kinds, log: store.entries.map((entry) => entry.content ?? "").join("\n") };
 }
 
+describe("a private key", () => {
+  // Made up: letters in a row, and the two lines are put together here so that no scanner takes this file for one that holds a key.
+  const mark = (end: "BEGIN" | "END", kind = "") => `-----${end} ${kind}PRIVATE ${"KEY"}-----`;
+  const line = "MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQC7VJTUt9Us8cKj";
+  const body = (between: string): string => [line, line.toLowerCase(), "x4Jr9w=="].join(between);
+
+  it.each([
+    ["as it stands in a file", "\n"],
+    ["with the line ends of Windows", "\r\n"],
+    ["in a written form", "\\n"],
+    ["on one line", " "],
+  ])("is taken out whole, not its first line alone: %s", (_, between) => {
+    for (const kind of ["", "RSA ", "ENCRYPTED "]) {
+      const text = `before ${mark("BEGIN", kind)}${between}${body(between)}${between}${mark("END", kind)} after`;
+      expect(redactText(text)).toBe("before [redacted: a private key] after");
+    }
+    expect(redactText(`${mark("BEGIN", "RSA ")}${between}Proc-Type: 4,ENCRYPTED${between}DEK-Info: AES-256-CBC,0A1B${between}${body(between)}${between}${mark("END", "RSA ")}`)).toBe("[redacted: a private key]");
+  });
+
+  it("is taken out as far as it goes when its end is missing, and the words after it stay", () => {
+    expect(redactText(`${mark("BEGIN")}\n${line}\n${line}\nThis is what I meant.`)).toBe("[redacted: a private key]\nThis is what I meant.");
+    expect(redactText(`Never paste ${mark("BEGIN")} into a request.`)).toBe("Never paste [redacted: a private key] into a request.");
+  });
+
+  it("does not take with it what stands between a first line in one text and a last line in another", () => {
+    const text = JSON.stringify({ a: `x ${mark("BEGIN")} y`, writes: [{ delete: "everything" }], b: mark("END") });
+    expect(JSON.parse(redactText(text))).toMatchObject({ writes: [{ delete: "everything" }] });
+  });
+
+  it("takes no longer to look for in a text made to be slow", () => {
+    const began = performance.now();
+    for (const text of [mark("BEGIN").repeat(36_000), `${mark("BEGIN")}${"a".repeat(1_000)}`.repeat(970), `${mark("BEGIN")}${"-a".repeat(500_000)}`]) redactText(text);
+    expect(performance.now() - began).toBeLessThan(2_000);
+  });
+});
+
 describe("a write that holds a secret", () => {
   it.each([
     ["a write that is made at once", "github_create_issue", undefined],

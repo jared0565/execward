@@ -86,7 +86,7 @@ export const ERROR_CODES = {
   review_blocked: {
     retryable: true,
     security: false,
-    meaning: "The independent reviewer found that the result does not meet the criteria the caller set.",
+    meaning: "The independent reviewer found that the result does not meet the criteria the caller set, or that a write the run asked for is not what was asked for.",
   },
   // Not a security failure: a spent budget or a provider that is down must not close a project
   // at once. Tried again and again, it counts towards the retry limit, and the owner is told.
