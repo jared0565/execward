@@ -7,6 +7,12 @@
  * name cannot become part of the page.
  */
 
+/** A review level the owner can choose, in words. Written by the server's own code, never by anyone else. */
+export interface LevelChoice {
+  readonly value: string;
+  readonly words: string;
+}
+
 const STYLE = `
 :root {
   color-scheme: light dark;
@@ -67,7 +73,7 @@ th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; b
 th { font-size: .875rem; font-weight: 600; color: var(--muted); }
 th:last-child, td:last-child { padding-right: 0; }
 th:first-child, td:first-child { width: 100%; min-width: 9rem; }
-#dependencies th:first-child, #dependencies td:first-child { width: auto; }
+#dependencies th:first-child, #dependencies td:first-child, #levels th:first-child, #levels td:first-child { width: auto; }
 #dependencies td:last-child { overflow-wrap: anywhere; }
 th.num { white-space: normal; }
 td .note { font-weight: 400; margin-top: .25rem; }
@@ -194,17 +200,22 @@ const loadStats = async () => {
   catch { list("statsNotes", [], "The stats could not be read."); }
 };
 const CLASSES = { public: "Public", internal: "Internal", confidential: "Confidential", client_personal: "Client personal data" };
-const showProjects = (projects) => {
+// The level in use is always one that can be chosen, so its words are in the list.
+const levelWords = (level) => { const option = [...$("levelLevel").options].find((one) => one.value === String(level)); return option ? option.textContent : "Not known"; };
+const showProjects = (projects, levels) => {
   table("projects", ["Project", "Project's own class", "AI use", "Client's limit"], projects.map((record) => ({
     cells: [record.project, CLASSES[record.dataClass] || record.dataClass, record.clientChoice && record.clientChoice.aiUse === "off" ? "OFF" : "On", record.clientChoice && record.clientChoice.limit ? (CLASSES[record.clientChoice.limit] || record.clientChoice.limit) : "None"],
     flag: Boolean(record.clientChoice && record.clientChoice.aiUse === "off") })), "No project has a record.");
   // The same projects again, with the packages each may add. Names are shown as text, without the "npm:" in front.
   table("dependencies", ["Project", "Packages a code change may add"], projects.map((record) => ({
     cells: [record.project, record.dependencyAllowlist && record.dependencyAllowlist.length ? record.dependencyAllowlist.map((name) => String(name).replace(/^npm:/, "")).join(", ") : "None"] })), "No project has a record.");
+  // And with the level each one's results are reviewed at, as the server works it out within the plan.
+  table("levels", ["Project", "Who checks a result against its criteria"], projects.map((record) => ({
+    cells: [record.project, levelWords((levels || {})[record.project])] })), "No project has a record.");
 };
 const loadProjects = async () => {
-  const failed = () => { for (const id of ["projects", "dependencies"]) table(id, [""], [], "The projects could not be read."); };
-  try { const response = await fetch("/console/projects"); const body = await response.json().catch(() => ({})); if (response.ok && body.projects) showProjects(body.projects); else failed(); }
+  const failed = () => { for (const id of ["projects", "dependencies", "levels"]) table(id, [""], [], "The projects could not be read."); };
+  try { const response = await fetch("/console/projects"); const body = await response.json().catch(() => ({})); if (response.ok && body.projects) showProjects(body.projects, body.levels); else failed(); }
   catch { failed(); }
 };
 const load = async () => { try { await reply(await fetch("/console/state")); } catch { say("The console could not be reached.", true); } loadQueue(); loadProjects(); loadSaving(); loadStats(); };
@@ -252,6 +263,7 @@ $("pause").onclick = () => act({ action: "pause_project", project: val("project"
 $("resume").onclick = () => act({ action: "resume_project", project: val("project"), reason: val("projectReason") }, "Project resumed.");
 $("choice").onclick = async () => { await act({ action: "set_client_choice", project: val("choiceProject"), aiUse: $("choiceUse").value, limit: $("choiceLimit").value, reason: val("choiceReason") }, "The client's choice is recorded."); loadProjects(); };
 $("depSave").onclick = async () => { await act({ action: "set_dependency_list", project: val("depProject"), names: val("depNames"), reason: val("depReason") }, "The list is recorded."); loadProjects(); };
+$("levelSave").onclick = async () => { await act({ action: "set_review_level", project: val("levelProject"), level: $("levelLevel").value, reason: val("levelReason") }, "The review level is set."); loadProjects(); };
 $("block").onclick =() => act({ action: "block_tool", tool: val("tool"), reason: val("toolReason") }, "Tool blocked.");
 $("testEmail").onclick = () => act({ action: "test_email" }, "Test email sent. Check your inbox, and your spam folder.");
 $("unblock").onclick = () => act({ action: "unblock_tool", tool: val("tool"), reason: val("toolReason") }, "Tool unblocked.");
@@ -267,7 +279,7 @@ $("writeCheck").onclick = async () => {
 load();
 `;
 
-export function consolePage(nonce: string): string {
+export function consolePage(nonce: string, levels: readonly LevelChoice[] = []): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -350,6 +362,20 @@ export function consolePage(nonce: string): string {
 </div>
 <div class="actions"><button id="depSave">Replace the project's list</button></div>
 <p class="note">This replaces the list: type every name the project should keep. Leave the names empty to allow none. The list is of names, not versions; you see the version when a change asks to add one. No code-writing tool is switched on yet, so the list has nothing to act on today.</p>
+</section>
+
+<section>
+<h2>Review level</h2>
+<p>When a run comes with acceptance criteria, a second model checks its result against them. The level says which model that is for a project.</p>
+<div class="scroll"><table id="levels"><tbody><tr><td class="muted">Loading...</td></tr></tbody></table></div>
+<div class="fields">
+<label>Project <input id="levelProject" maxlength="200"></label>
+<label>Review level
+<select id="levelLevel">${levels.map(({ value, words }) => `<option value="${value}">${words}</option>`).join("")}</select></label>
+<label>Reason: why this level <input id="levelReason" maxlength="200"></label>
+</div>
+<div class="actions"><button id="levelSave">Set the project's review level</button></div>
+<p class="note">At level 1 nothing is billed and no model is asked: results are marked unreviewed, and a run that came with criteria makes no writes. When a level's allowance is spent, the next one down that this plan offers is asked, and the run's report says so.</p>
 </section>
 
 <section>

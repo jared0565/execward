@@ -5,6 +5,7 @@ import { z } from "zod";
 import { SCRIPT_LIMITS } from "../limits";
 import { errorSchema } from "./errors";
 import { dataClassSchema } from "./policy";
+import { reviewTrailSchema } from "./review";
 
 /**
  * Output hygiene fields (contract 1.4.0, FR-36). All optional, so a 1.3.0
@@ -75,6 +76,12 @@ export const runReportSchema = z.strictObject({
       disagreed: z.number().int().nonnegative(),
     })
     .optional(),
+  /**
+   * The review level the result was due, and every service asked for a verdict, in order,
+   * with why one gave none (contract 1.12.0, FR-39, FR-48, FR-51). Absent when no review was
+   * due: the run came without criteria, or its result was withheld before one.
+   */
+  review: reviewTrailSchema.optional(),
   /** Time waiting on calls. It leaves out most of the time a script spends computing. */
   durationMs: z.number().nonnegative(),
 });

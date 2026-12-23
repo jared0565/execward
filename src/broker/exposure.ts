@@ -15,6 +15,7 @@
  * further, or ask for no AI use at all (`ClientChoice`).
  */
 import { DATA_CLASSES, type DataClass } from "../contracts/policy";
+import { isReviewLevel, type ReviewLevel } from "../contracts/review";
 
 export interface ProviderRoute {
   readonly label: string;
@@ -26,6 +27,14 @@ export const PROVIDER_ROUTES = {
   anthropic_api_commercial: { label: "Anthropic API, organisation account under the Commercial Terms", approved: true },
   openai_api_business: { label: "OpenAI API, business account under the Services Agreement", approved: true },
   chatgpt_business_enterprise: { label: "ChatGPT Business or Enterprise", approved: true },
+  /**
+   * Models Cloudflare hosts, called with nothing in front of them that could keep what is
+   * sent. Its terms are read; which agreement the account is under is not confirmed, so it
+   * is not approved (docs/research/4.2.2-cloudflare-hosted-models.md).
+   */
+  cloudflare_hosted_models: { label: "Models hosted by Cloudflare, agreement not confirmed", approved: false },
+  /** A customer's own key at OpenAI (review level 3). Which agreement the customer has is theirs to show, and nobody has. */
+  openai_api_customer_key: { label: "OpenAI API with a customer's own key, agreement not confirmed", approved: false },
   claude_personal_plan: { label: "Claude Free, Pro or Max, including Claude Code signed in with one", approved: false },
   chatgpt_personal_plan: { label: "ChatGPT Free, Plus or Pro, including Codex signed in with one", approved: false },
   /** A client that has not shown how it is signed in. Treated as not approved. */
@@ -99,6 +108,18 @@ export interface ProjectRecord {
    * ./dependency-list.ts). Absent when the list is empty: nothing may be added.
    */
   readonly dependencyAllowlist?: readonly string[];
+  /**
+   * The review level the owner set for this project (task 4.2.7, src/verify/levels.ts).
+   * Absent: the plan's standard level. A level above the plan is not used.
+   */
+  readonly reviewLevel?: ReviewLevel;
+}
+
+/** The record with one of its settings cleared and every other kept, whichever they are. */
+export function without(record: ProjectRecord, setting: "clientChoice" | "dependencyAllowlist" | "reviewLevel"): ProjectRecord {
+  const copy = { ...record };
+  Reflect.deleteProperty(copy, setting);
+  return copy;
 }
 
 /** Refuses a client choice that is not in a form the service can act on. Call it wherever one is written or read. */
@@ -114,6 +135,7 @@ export function checkProjectRecord(record: ProjectRecord, gate: Gate = CLIENT_DA
     throw new ProjectStoreError(`the project "${record.project}" cannot be set to client personal data until gate ${CLIENT_DATA_GATE.task} is cleared`);
   }
   if (record.clientChoice !== undefined) checkClientChoice(record.clientChoice);
+  if (record.reviewLevel !== undefined && !isReviewLevel(record.reviewLevel)) throw new ProjectStoreError(`"${String(record.reviewLevel)}" is not a review level`);
 }
 
 export interface ProjectStore {

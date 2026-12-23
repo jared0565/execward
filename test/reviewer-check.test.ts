@@ -4,7 +4,7 @@ import { memoryQuotaStore, type QuotaStore } from "../src/broker/quotas";
 import { memoryControlStore } from "../src/console/control";
 import { ESCALATION_MENU, escalationQueue, memoryEscalationStore } from "../src/console/escalations";
 import { runMaintenance } from "../src/maintenance";
-import { FAILED_DAYS_BEFORE_OFF, GOLDEN_REVIEW_CASES, quotaGoldenStore, reviewerIsOff, runGoldenCheck } from "../src/verify/golden";
+import { FAILED_DAYS_BEFORE_OFF, GOLDEN_REVIEW_CASES, quotaGoldenStore, reviewerIsOff, runGoldenCheck, runLevelChecks } from "../src/verify/golden";
 import { productionReviewer } from "../src/verify/production";
 import type { Reviewer, ReviewInput, ReviewVerdict } from "../src/verify/reviewer";
 
@@ -187,6 +187,57 @@ describe("the daily check of the reviewer", () => {
   });
 });
 
+describe("the check of each review level (tasks 4.2.5 to 4.2.8)", () => {
+  /** Two levels, each with the verdicts the test names, on one set of counters. */
+  function levels(four: Reviewer, two: Reviewer) {
+    const { audit, escalations, quotas, now, nextDay } = setup();
+    const queue = escalationQueue({ store: escalations, control: memoryControlStore(), audit: auditLog(audit, now), now, newId: () => `esc-${escalations.items.size + 1}` });
+    const checks = [
+      { level: 4 as const, reviewer: four, golden: quotaGoldenStore(quotas, 4) },
+      { level: 2 as const, reviewer: two, golden: quotaGoldenStore(quotas, 2) },
+    ];
+    return { checks, audit, escalations, now, nextDay, run: () => runLevelChecks(checks, { queue, audit: auditLog(audit, now), now }) };
+  }
+
+  it("asks every level its own cases, and counts each one's bad days apart", async () => {
+    const { checks, run, escalations, nextDay, now, audit } = levels(scripted(right), scripted(passesEverything));
+    expect(await run()).toMatch(/^level 4: 5 of 5 cases right; level 2: \d of 5 cases wrong; failed days in a row: 1$/);
+    nextDay();
+    expect(await run()).toContain("failed days in a row: 2; the reviewer is off");
+    expect(await Promise.all(checks.map((check) => reviewerIsOff(check.golden, now())))).toEqual([false, true]);
+    // The owner's queue says which level it is, by the run's name.
+    expect([...escalations.items.values()].map((item) => [item.trigger, item.runId])).toEqual([["reviewer_check_failed", `reviewer-check-${new Date(now()).toISOString().slice(0, 10)}-level-2`]]);
+    const bodies = audit.entries.filter((entry) => entry.kind === "reviewer_check").map((entry) => JSON.parse(entry.content ?? "{}") as { level: number; result: string });
+    expect(bodies.map(({ level, result }) => [level, result])).toEqual([[4, "passed"], [2, "failed"], [4, "passed"], [2, "failed"]]);
+  });
+
+  it("goes on to the next level when one check breaks, and still reports that it broke", async () => {
+    const two = scripted(right);
+    const { checks, run } = levels(scripted(right), two);
+    (checks[0] as { golden: unknown }).golden = { claimDay: () => Promise.reject(new Error("the count is down")) };
+    await expect(run()).rejects.toThrow("the count is down");
+    expect(two.asked).toHaveLength(GOLDEN_REVIEW_CASES.length);
+  });
+
+  it("says what it always said while one level is checked, and that none is when the plan asks no model", async () => {
+    const { checks, audit, now } = levels(scripted(right), scripted(right));
+    const deps = { queue: { raise: () => Promise.reject(new Error("nothing is raised")) }, audit: auditLog(audit, now), now };
+    expect(await runLevelChecks(checks.slice(0, 1), deps)).toBe("5 of 5 cases right");
+    expect(await runLevelChecks([], deps)).toBe("no level in the plan asks a model");
+  });
+
+  it("keeps the counters that the present level has always had", async () => {
+    const names: string[] = [];
+    const quotas = memoryQuotaStore();
+    const watched: QuotaStore = { ...quotas, add: (key, window, amount, at) => (names.push(key), quotas.add(key, window, amount, at)) };
+    for (const store of [quotaGoldenStore(watched), quotaGoldenStore(watched, 4), quotaGoldenStore(watched, 3)]) {
+      await store.claimDay(START);
+      await store.failedDays(START);
+    }
+    expect(names).toEqual(["reviewer-check-ran", "reviewer-check-failed-days", "reviewer-check-ran", "reviewer-check-failed-days", "reviewer-check-ran-level-3", "reviewer-check-failed-days-level-3"]);
+  });
+});
+
 describe("the reviewer as production builds it", () => {
   const reply = () => Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: '{"verdict":"pass","unmet":[]}' }] }], usage: { input_tokens: 400, output_tokens: 30 } });
   const INPUT: ReviewInput = {
@@ -207,7 +258,7 @@ describe("the reviewer as production builds it", () => {
       sent.push(String(url));
       return reply();
     }) as typeof fetch;
-    const reviewing = productionReviewer({ key: () => "fake-verification-key-000", quotas, now: () => START, sink: { write: async () => undefined }, fetch: inner });
+    const reviewing = productionReviewer({ env: { VERIFY_OPENAI_API_KEY: "fake-verification-key-000" }, quotas, now: () => START, sink: { write: async () => undefined }, fetch: inner });
     return { reviewing, sent };
   }
 
@@ -219,11 +270,12 @@ describe("the reviewer as production builds it", () => {
 
   it("gives runs no verdict, and sends nothing, while the check has it off; the check itself still asks", async () => {
     const { reviewing, sent } = build();
-    await reviewing.golden.recordFailedDay(START);
-    await reviewing.golden.recordFailedDay(START);
-    expect(await reviewing.forRuns.review(INPUT)).toEqual({ outcome: "unreviewed", reason: "reviewer_off" });
+    const [check] = reviewing.checks;
+    await check?.golden.recordFailedDay(START);
+    await check?.golden.recordFailedDay(START);
+    expect(await reviewing.forRuns.review(INPUT)).toMatchObject({ outcome: "unreviewed", reason: "reviewer_off" });
     expect(sent).toEqual([]);
-    expect((await reviewing.forTheCheck.review(INPUT)).outcome).toBe("passed");
+    expect((await check?.reviewer.review(INPUT))?.outcome).toBe("passed");
     expect(sent).toHaveLength(1);
   });
 });

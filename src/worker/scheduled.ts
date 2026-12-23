@@ -30,7 +30,7 @@ import { notifier } from "../console/notify";
 import { deletionHeld, REPEATABLE_DAILY_JOBS, runMaintenance, type JobResult } from "../maintenance";
 import { STATS_KEEP_MS } from "../meter/stats";
 import { d1ControlStore, d1EscalationStore, d1QuotaStore, d1StatsStore, sweepQuotaCounters, type StateDatabase } from "../storage/d1-stores";
-import { runGoldenCheck } from "../verify/golden";
+import { runLevelChecks } from "../verify/golden";
 import { productionReviewer } from "../verify/production";
 
 /** How often the timer fires. Must match the schedule in wrangler.jsonc. */
@@ -69,11 +69,8 @@ export async function runScheduled(env: ScheduledEnv, now: number, newId: () => 
     held: async () => (await d1ControlStore(db).read()).killed,
     sweepCounters: (at: number) => sweepQuotaCounters(db, at),
     trimStats: (at: number) => d1StatsStore(db).trim(at - STATS_KEEP_MS),
-    // FR-45: the reviewer model is given its known-answer cases, at most once a day.
-    checkReviewer: () => {
-      const reviewing = productionReviewer({ key: () => env.VERIFY_OPENAI_API_KEY, quotas: d1QuotaStore(db), now: () => now, ...(outbound ? { fetch: outbound } : {}) });
-      return runGoldenCheck({ reviewer: reviewing.forTheCheck, store: reviewing.golden, queue, audit: log, now: () => now });
-    },
+    // FR-45: the reviewer model of each level in the plan is given its known-answer cases, at most once a day.
+    checkReviewer: () => runLevelChecks(productionReviewer({ env, quotas: d1QuotaStore(db), now: () => now, ...(outbound ? { fetch: outbound } : {}) }).checks, { queue, audit: log, now: () => now }),
     now: () => now,
   };
 

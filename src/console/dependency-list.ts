@@ -9,7 +9,7 @@
  */
 import type { AuditLog } from "../audit/log";
 import { dependencyList, DependencyListError } from "../broker/dependency-list";
-import type { ProjectRecord } from "../broker/exposure";
+import { without, type ProjectRecord } from "../broker/exposure";
 import { ConsoleChangeError, requireOwner, type Principal } from "./console";
 
 export interface DependencyListStore {
@@ -58,12 +58,7 @@ export function dependencyLists(deps: DependencyListDeps): DependencyLists {
       const removed = was.filter((name) => !list.includes(name));
       // Nothing to change: no write, no log entry.
       if (added.length === 0 && removed.length === 0) return before;
-      const after: ProjectRecord = {
-        project: before.project,
-        dataClass: before.dataClass,
-        ...(before.clientChoice === undefined ? {} : { clientChoice: before.clientChoice }),
-        ...(list.length === 0 ? {} : { dependencyAllowlist: list }),
-      };
+      const after: ProjectRecord = { ...without(before, "dependencyAllowlist"), ...(list.length === 0 ? {} : { dependencyAllowlist: list }) };
       const record = (): Promise<unknown> =>
         deps.audit.record({
           kind: "console_change",

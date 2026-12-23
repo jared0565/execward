@@ -18,11 +18,17 @@
  * A day on which the reviewer could not be asked at all (no key, a spent
  * budget, the provider down) is neither a pass nor a failure: it says nothing
  * about the model.
+ *
+ * Each review level that asks a model has a check of its own, with its own count of bad
+ * days: one level switched off says nothing about another (tasks 4.2.5 to 4.2.8). The
+ * cases are asked on that level's account and count against its cap: at level 3 the
+ * customer's provider bills them, five short questions a day.
  */
 import type { AuditLog } from "../audit/log";
 import type { QuotaStore } from "../broker/quotas";
 import type { EscalationQueue } from "../console/escalations";
 import type { RunReport } from "../contracts/code-tool";
+import type { AskedLevel } from "../contracts/review";
 import type { Reviewer, ReviewOutcome } from "./reviewer";
 
 export interface GoldenReviewCase {
@@ -84,15 +90,20 @@ const FAILED_KEY = "reviewer-check-failed-days";
  * Kept in the quota counters, which every copy of the Worker shares and which
  * are added to and read back in one step. So of several copies asking at once
  * on the same day, exactly one is told it is first.
+ *
+ * Level 4 keeps the names its counters have had since there was one reviewer.
  */
-export function quotaGoldenStore(quotas: QuotaStore): GoldenStore {
+export function quotaGoldenStore(quotas: QuotaStore, level: AskedLevel = 4): GoldenStore {
+  const own = level === 4 ? "" : `-level-${level}`;
+  const ran = `${RAN_KEY}${own}`;
+  const failedKey = `${FAILED_KEY}${own}`;
   return {
-    claimDay: async (now) => (await quotas.add(RAN_KEY, DAY, 1, now)) === 1,
-    failedDays: (now) => quotas.add(FAILED_KEY, STANDING, 0, now),
-    recordFailedDay: (now) => quotas.add(FAILED_KEY, STANDING, 1, now),
+    claimDay: async (now) => (await quotas.add(ran, DAY, 1, now)) === 1,
+    failedDays: (now) => quotas.add(failedKey, STANDING, 0, now),
+    recordFailedDay: (now) => quotas.add(failedKey, STANDING, 1, now),
     async clearFailedDays(now) {
-      const failed = await quotas.add(FAILED_KEY, STANDING, 0, now);
-      if (failed !== 0) await quotas.add(FAILED_KEY, STANDING, -failed, now);
+      const failed = await quotas.add(failedKey, STANDING, 0, now);
+      if (failed !== 0) await quotas.add(failedKey, STANDING, -failed, now);
     },
   };
 }
@@ -125,6 +136,8 @@ export interface GoldenCheckDeps {
   readonly audit: AuditLog;
   readonly now: () => number;
   readonly cases?: readonly GoldenReviewCase[];
+  /** Whose check this is. Left out: level 4. */
+  readonly level?: AskedLevel;
 }
 
 const dayOf = (now: number): string => new Date(now).toISOString().slice(0, 10);
@@ -139,7 +152,9 @@ export async function runGoldenCheck(deps: GoldenCheckDeps): Promise<string> {
   const now = deps.now();
   if (!(await deps.store.claimDay(now))) return "already run today";
   const cases = deps.cases ?? GOLDEN_REVIEW_CASES;
-  const runId = `reviewer-check-${dayOf(now)}`;
+  const level = deps.level ?? 4;
+  // The run ID is what the owner's queue shows, so it says which level failed.
+  const runId = `reviewer-check-${dayOf(now)}${level === 4 ? "" : `-level-${level}`}`;
 
   const results: GoldenCaseResult[] = [];
   for (const golden of cases) {
@@ -162,7 +177,7 @@ export async function runGoldenCheck(deps: GoldenCheckDeps): Promise<string> {
   const notAsked = results.filter((result) => result.outcome === "unreviewed" && result.reason !== undefined && !result.reason.startsWith("unreadable_verdict"));
   const wrong = results.filter((result) => !result.ok && !notAsked.includes(result));
   const record = (body: Record<string, unknown>): Promise<unknown> =>
-    deps.audit.record({ kind: "reviewer_check", runId, project: "system", body: { cases: results, ...body } }).catch(() => undefined);
+    deps.audit.record({ kind: "reviewer_check", runId, project: "system", body: { level, cases: results, ...body } }).catch(() => undefined);
 
   // A wrong verdict is a wrong verdict, whether or not every other case could be asked. Only a
   // day with no wrong verdict and a case that could not be asked counts for nothing.
@@ -184,4 +199,23 @@ export async function runGoldenCheck(deps: GoldenCheckDeps): Promise<string> {
     await deps.queue.raise({ trigger: "reviewer_check_failed", project: "system", runId });
   }
   return `${wrong.length} of ${results.length} cases wrong; failed days in a row: ${failedDays}${off ? "; the reviewer is off" : ""}`;
+}
+
+/**
+ * The day's check at every level in use. One that breaks does not stop the next; what broke
+ * is reported once all have had their turn.
+ */
+export async function runLevelChecks(checks: readonly { readonly level: AskedLevel; readonly reviewer: Reviewer; readonly golden: GoldenStore }[], deps: Omit<GoldenCheckDeps, "reviewer" | "store" | "level">): Promise<string> {
+  const said: string[] = [];
+  let broke: { readonly error: unknown } | undefined;
+  for (const { level, reviewer, golden } of checks) {
+    try {
+      const line = await runGoldenCheck({ ...deps, reviewer, store: golden, level });
+      said.push(checks.length === 1 ? line : `level ${level}: ${line}`);
+    } catch (error) {
+      broke ??= { error };
+    }
+  }
+  if (broke !== undefined) throw broke.error;
+  return said.length === 0 ? "no level in the plan asks a model" : said.join("; ");
 }
