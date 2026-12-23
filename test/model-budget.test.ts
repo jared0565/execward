@@ -2,7 +2,7 @@
  * The monthly budget for model spend during development, and the ledger it is counted
  * in (task G.22). The project owner set it on 2026-12-20: $5 a month.
  *
- * The four scripts that can make a paid model call are started here for real, as
+ * The five scripts that can make a paid model call are started here for real, as
  * test/paid-run-commands.test.ts does: with no key, no approval and an address where
  * nothing listens, so a script that lost its guard still cannot reach a model.
  */
@@ -158,8 +158,8 @@ describe("the ledger", () => {
 });
 
 describe("what a command calls", () => {
-  // The four scripts enter a run and report it through these two. No test can take a script
-  // that far, because that takes a paid call: so the two are tried here, as a script uses them.
+  // The five scripts enter a run and report it through these two. No test takes the first
+  // four that far, because that takes a paid call: so the two are tried here, as a script uses them.
   // With a model key set they take no ledger but the repository's (test/spending-guard.test.ts),
   // and the machine that runs this may have one set.
   const names = [LEDGER_VARIABLE, ...MODEL_KEYS];
@@ -242,6 +242,7 @@ describe("the scripts that can make a paid model call", { timeout: 120_000 }, ()
     "the eval suite": "npx tsx scripts/eval-suite.ts --cap 0.01 --arm direct",
     "the one-task trial of the eval": "npx tsx scripts/eval-one.ts",
     "the test app with real models": "npx tsx scripts/app-real-run.ts --cap 0.01",
+    "the hosted models as the reviewer": "npx tsx scripts/hosted-reviewer.ts --cap 0.01 --out not-written.json",
   } as const;
   const names = Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[];
 
@@ -258,14 +259,14 @@ describe("the scripts that can make a paid model call", { timeout: 120_000 }, ()
   beforeAll(async () => {
     full = ledgerFile(spent(0), spent(10));
     empty = ledgerFile();
-    // One command at a time. All nine at once added 31 processes at their peak, one at a time
+    // One command at a time. The nine there were then, all at once, added 31 processes at their peak, one at a time
     // added 8 (measured on 2026-12-22), and they start in the suite's first seconds, when its
     // local runtimes start too and every processor is already busy. It takes longer this way:
     // 26 seconds for this file alone, where it took 6.
     for (const name of names) withNoRoom[name] = await start(SCRIPTS[name], full);
     for (const name of names) withRoom[name] = await start(SCRIPTS[name], empty);
     plan = await start("npx tsx scripts/eval-suite.ts --cap 0.01 --arm direct --dry-run", full);
-    // Nine commands, beside whatever else the machine is doing: the usual limit for a step like this is too short.
+    // Eleven commands, beside whatever else the machine is doing: the usual limit for a step like this is too short.
   }, 240_000);
 
   it.each(names)("%s: refuses to start when the month's budget is spent, and enters nothing", (name) => {

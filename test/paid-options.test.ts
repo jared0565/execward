@@ -1,6 +1,6 @@
 /**
- * The four scripts that can call a paid model do what was typed, or do not start (task
- * G.27). Each used to pass over what it did not understand: a misspelt `--dry-run` was a
+ * The five scripts that can call a paid model do what was typed, or do not start (task
+ * G.27). The first four used to pass over what it did not understand: a misspelt `--dry-run` was a
  * paid run, and `--cap=0.25` was a cap of one dollar.
  *
  * Each script is started for real, with no key in reach, so none can pay for anything,
@@ -64,6 +64,7 @@ describe("a script that can call a paid model, given an option it does not know"
     // These two have no rehearsal at all, so the word must not be taken for one.
     ["eval-one", ["--dry-run"], "--dry-run"],
     ["app-real-run", ["--cap", "0.01", "--dry-run"], "--dry-run"],
+    ["hosted-reviewer", ["--cap", "0.01", "--out", "not-written.json", "--dry-rn"], "--dry-rn"],
   ])("%s does not go on to a paid run", async (script, args, word) => {
     const { code, output } = await start(script, args);
     expect(output).toContain("Cannot start: Unknown option");
