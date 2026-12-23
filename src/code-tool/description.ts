@@ -23,6 +23,10 @@ export const WRITES_GUIDANCE = [
   "The writes are checked together and made in order after the script ends. The report lists each one that was made.",
   "If a write needs the owner's approval the run ends as `paused` and nothing is written until they approve. Do not ask for the same writes again.",
   "Running the same script again does not repeat a write that was already made.",
+  "Ask for each write in `intent` or in a criterion. A reviewer is shown the writes and stops one that was not asked for there.",
+  "If the script chooses what to write to, return for each thing the facts that show it meets every condition, such as its title and its state.",
+  "Do not make a criterion of a write's own answer: the script never gets it.",
+  "A run that asks a tool for sensitive data can make no write that sends data out, in either order. Trying ends the run.",
 ].join("\n");
 
 export const CODE_TOOL_DESCRIPTION = [

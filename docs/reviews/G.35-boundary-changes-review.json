@@ -1,0 +1,51 @@
+{
+  "model": "gpt-6-luna",
+  "status": "completed",
+  "files": [
+    "docs/decisions/1.3.4-result-validation-and-tags.md",
+    "docs/decisions/1.3.5-data-flow-rule.md",
+    "docs/decisions/2.2.3-reviewer.md",
+    "docs/decisions/3.1.3-first-write-tool.md",
+    "docs/decisions/G.28-writes-need-the-review-they-are-due.md",
+    "docs/decisions/G.29-reviewer-sees-the-writes.md",
+    "docs/decisions/G.34-secrets-on-the-way-out.md",
+    "docs/decisions/G.35-nothing-out-with-private-data.md",
+    "docs/reviews/aramid-findings-2026-11-26.md",
+    "src/broker/broker.ts",
+    "src/broker/change-set.ts",
+    "src/code-tool/description.ts",
+    "src/code-tool/release-gate.ts",
+    "src/code-tool/run.ts",
+    "src/contracts/errors.ts",
+    "src/contracts/review.ts",
+    "src/contracts/version.ts",
+    "src/static-check/check.ts",
+    "src/verify/levels.ts",
+    "src/verify/reviewer.ts"
+  ],
+  "inputTokens": 73659,
+  "outputTokens": 11773,
+  "costUsd": 0.013252400000000001,
+  "review": {
+    "summary": "The change makes an LLM reviewer’s pass a gate for tier-1 writes, but that reviewer still judges attacker-influenced evidence. A prompt injection that persuades it to pass can therefore authorize a real write. This is conditional on enabling a write tool; the supplied records say none is currently callable in production.",
+    "findings": [
+      {
+        "id": "F1",
+        "severity": "medium",
+        "threat": 18,
+        "file": "src/verify/reviewer.ts",
+        "where": "reviewer() and readVerdict()",
+        "title": "A reviewer pass can authorize a write despite attacker-controlled evidence",
+        "detail": "For runs with writes, the reviewer sees the writes and the script’s output, then its `passed` verdict is accepted by `run.ts` as sufficient for committing the change set. The output can contain text from attacker-controlled tool results. If that text persuades the reviewer to misjudge whether a write was requested or appropriate, the code has no independent check to stop the write. This changes verifier manipulation from a potentially wrong answer into a side effect. The records acknowledge that an injected text may persuade the reviewer, but the new write path relies on that reviewer to block unwanted tier-1 writes.",
+        "proof": "Conditional example once a tier-1 write tool is enabled: an attacker places instructions in an issue body; a script reads the issue, includes the hostile text in its result, and requests a policy-permitted write. If the reviewer is persuaded by the injected text to return `{\"verdict\":\"pass\",\"unmet\":[]}`, `readVerdict()` accepts it and the run can proceed to `commitWrites()`. The prompt is designed to resist this, so this is not a guaranteed exploit from source alone; the 51 known-answer cases do not settle resistance to targeted hostile tool content.",
+        "fix": "Do not use an LLM verdict as the sole authorization for a write. Require deterministic constraints or owner approval for writes whose authorization depends on interpreting untrusted content. Before enabling tier-1 writes, test the actual reviewer path with adversarial tool results and writes, and keep the write path disabled if those tests do not provide sufficient assurance.",
+        "confidence": "medium"
+      }
+    ],
+    "checked_and_sound": [
+      "G.35 checks sensitive-flow state again after waits before sending or retaining an outbound write, which addresses the concurrent-call ordering described in the change.",
+      "The release gate scans planned write arguments before review or commit; a detected secret makes the run fail rather than sending the write."
+    ],
+    "not_reviewable_from_source": []
+  }
+}

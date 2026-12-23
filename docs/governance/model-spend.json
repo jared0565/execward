@@ -36,6 +36,15 @@
       "usd": 0.007807,
       "settled": true,
       "evidence": "docs/research/G.29-reviewer-on-writes-2.json"
+    },
+    {
+      "at": "2026-12-23T09:23:24.635Z",
+      "what": "the review of our own code by another model: --cap 0.03 --model gpt-6-luna --since 5b21f32 --hints C:/Users/fbmac/AppData/Local/Temp/claude/s/836672244800/scratchpad/ledger.txt --out docs/reviews/G.35-boundary-changes-review.json",
+      "billedBy": "OpenAI",
+      "capUsd": 0.03,
+      "usd": 0.013252,
+      "settled": true,
+      "evidence": "docs/reviews/G.35-boundary-changes-review.json"
     }
   ]
 }
