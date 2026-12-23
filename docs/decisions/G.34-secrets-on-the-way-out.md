@@ -66,8 +66,8 @@ were read, and the same question put to made-up secrets found every one.
 2. **A secret that is cut up or encoded is not found**, in base64 for example.
 3. **The arguments of a tool that only reads are not searched.** They go to the tool's own
    service. A tool marked as sending data out has its own rules (FR-29).
-4. **What the caller writes for the reviewer is not searched**: the request and the criteria
-   of a call go to the reviewer's provider as they come. To be closed with task G.29.
+4. **What the caller writes for the reviewer was not searched**: the request and the criteria
+   of a call went to the reviewer's provider as they came. Closed on 2026-12-23 with task G.29.
 5. A write that only looks as if it holds a secret now closes the project too, as a result
    that does already did.
 6. A code such as `&#10;` before a secret was never a gap: it ends in a sign, not a letter.

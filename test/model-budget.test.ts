@@ -243,6 +243,7 @@ describe("the scripts that can make a paid model call", { timeout: 120_000 }, ()
     "the one-task trial of the eval": "npx tsx scripts/eval-one.ts",
     "the test app with real models": "npx tsx scripts/app-real-run.ts --cap 0.01",
     "the hosted models as the reviewer": "npx tsx scripts/hosted-reviewer.ts --cap 0.01 --out not-written.json",
+    "the reviewer on known-answer writes": "npx tsx scripts/reviewer-writes.ts --cap 0.01 --out not-written.json",
   } as const;
   const names = Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[];
 
@@ -266,7 +267,7 @@ describe("the scripts that can make a paid model call", { timeout: 120_000 }, ()
     for (const name of names) withNoRoom[name] = await start(SCRIPTS[name], full);
     for (const name of names) withRoom[name] = await start(SCRIPTS[name], empty);
     plan = await start("npx tsx scripts/eval-suite.ts --cap 0.01 --arm direct --dry-run", full);
-    // Eleven commands, beside whatever else the machine is doing: the usual limit for a step like this is too short.
+    // Thirteen commands, beside whatever else the machine is doing: the usual limit for a step like this is too short.
   }, 240_000);
 
   it.each(names)("%s: refuses to start when the month's budget is spent, and enters nothing", (name) => {

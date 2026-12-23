@@ -43,6 +43,8 @@ export const REVIEW_GAPS = [
   "switched_off",
   /** The result was too long to be sent whole. */
   "result_too_long",
+  /** The writes the run asks for were too long to be sent whole, so nobody was asked. */
+  "writes_too_long",
   /** Every criterion was blank. */
   "no_criteria",
   /** The service did not answer, or its answer could not be used. */

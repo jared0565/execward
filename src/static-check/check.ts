@@ -87,11 +87,20 @@ export const REACH_GLOBALS: ReadonlySet<string> = new Set<string>([
  * Where a credential may begin: not in the middle of a word. The text searched is often in a
  * written form (a script's source, JSON, an address), where what stands before it can be a code
  * that ends in a letter or a digit: `\n` for a line break, `\u000a`, `\x0a`, `%20`, or a
- * terminal's code for a colour, `[32m`. Such a code is not part of the word after it. (Until task G.34 it was taken for one, so a token at the
- * start of a line was missed.)
+ * terminal's code for a colour, `[32m`. Such a code is not part of the word after it. (Until
+ * task G.34 it was taken for one, so a token at the start of a line was missed.)
  */
 const START = String.raw`(?:(?<![A-Za-z0-9_])|(?<=\\[bfnrtv0])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=\[[0-9;]{0,16}m))`;
 const shape = (rest: string): RegExp => new RegExp(START + rest);
+
+/**
+ * A private key: its first line and, where it follows, the rest of it up to its last line. So
+ * the whole key is what is taken out of a text, not the line that names it (task G.29). With
+ * no last line, the lines that look like a key's go. What may stand between holds no quotation
+ * mark, so a match cannot run from one value of a JSON text into the next.
+ */
+const PRIVATE_KEY = "PRIVATE " + "KEY-----";
+const KEY_BODY = String.raw`(?:(?:[A-Za-z0-9+/=\s\\:,.]|-(?!-)){0,10000}-----END [A-Z ]*${PRIVATE_KEY}|(?:(?:\\[nrt]|\s)+[A-Za-z0-9+/=]{16,})*)`;
 
 /**
  * Shapes of well-known credentials. A script has no reason to hold one, and a
@@ -107,7 +116,7 @@ export const SECRET_PATTERNS: readonly { readonly name: string; readonly pattern
   { name: "a Stripe live key", pattern: shape("[sr]k_live_[A-Za-z0-9]{16,}") },
   { name: "a Google API key", pattern: shape(String.raw`AIza[0-9A-Za-z_-]{35}\b`) },
   { name: "a signed web token", pattern: shape(String.raw`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`) },
-  { name: "a private key", pattern: new RegExp("-----BEGIN [A-Z ]*PRIVATE " + "KEY-----") },
+  { name: "a private key", pattern: new RegExp(`-----BEGIN [A-Z ]*${PRIVATE_KEY}${KEY_BODY}`) },
 ];
 
 interface AstNode {

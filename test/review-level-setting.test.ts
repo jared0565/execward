@@ -238,7 +238,7 @@ describe("the contract (1.12.0)", () => {
   const report = { runId: "r", scriptHash: "0".repeat(64), callsByTool: {}, recordsRead: 0, recordsWritten: 0, errors: [], retries: 0, assertions: { passed: 0, failed: 0 }, sideEffects: [], verification: "unreviewed", durationMs: 0 };
 
   it("has a version of its own, and a report without the new field is still a report", () => {
-    expect(CONTRACT_VERSION).toBe("1.12.0");
+    expect(CONTRACT_VERSION).toBe("1.13.0");
     expect(runReportSchema.safeParse(report).success).toBe(true);
   });
 

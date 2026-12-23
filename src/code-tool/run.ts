@@ -18,7 +18,7 @@ import type { MeterFactory, MeterRecord, RunMeter } from "../meter/meter";
 import type { NetSavingEntry } from "../meter/net-saving";
 import { metricFor, type MetricsSink } from "../metrics/metrics";
 import type { CommitOutcome } from "../broker/broker";
-import { changeSetHash, compensationOf, type PlannedWrite } from "../broker/change-set";
+import { changeSetHash, compensationOf, dataClassOf, shownArguments, type PlannedWrite } from "../broker/change-set";
 import type { AttemptGate } from "./attempts";
 import { releaseGate, type GateCheck } from "./release-gate";
 import { crossCheck, type CheckedFigure } from "../verify/cross-check";
@@ -168,6 +168,8 @@ function whyUnchecked(reviewed: ReviewVerdict | undefined, reviewer: boolean): s
       return "its budget is spent or a rule refused the call";
     case "output_cut":
       return "the result is too long for it to read whole";
+    case "writes_too_long":
+      return "the writes are too long for it to read whole";
     case "reviewer_off":
       return "it is switched off";
     case "fixed_checks_only":
@@ -699,13 +701,17 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
       output = { status: "error", error, ...logs, ...hygiene, report: report([error], outcome.failure.kind === "assertion_failed") };
     }
 
+    // The script is over, so the set is what it will stay: what is searched, reviewed, put on record
+    // and sent below is this one list.
+    const planned = host.writes ?? [];
+
     // FR-47: the release gate checks exactly what is about to be handed over.
     const verdict = releaseGate({
       ...(output.status === "completed" ? { result: output.result } : {}),
       ...(output.status === "completed" || output.status === "error" ? { logs: output.logs ?? [] } : {}),
       ...(output.status === "error" ? { errorMessage: output.error.message } : {}),
       // Only the writes that could still go out: those of a run that failed or whose content is withheld do not.
-      ...(output.status === "completed" && !masked ? { writes: (host.writes ?? []).map((write) => write.argsJson) } : {}),
+      ...(output.status === "completed" && !masked ? { writes: planned.map((write) => write.argsJson) } : {}),
       read,
       allowed,
       masked,
@@ -733,10 +739,12 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
             // What goes to the reviewer is more than what tools returned: the caller's own request and
             // criteria go too, and nothing classifies those. So the material is treated as holding
             // whatever the run was allowed to handle, when that is higher than what it read.
-            dataClass: exposed === undefined ? (read ?? "public") : higherClass(read ?? "public", exposed.allowed),
+            dataClass: [exposed?.allowed ?? "public", ...planned.map(dataClassOf)].reduce(higherClass, read ?? "public"),
             deterministicCheckPassed: true,
             // A change set with a tier-2 write is never committed here, so 1 is the most this can be.
-            tier: (host.writes?.length ?? 0) > 0 ? 1 : 0,
+            tier: planned.length > 0 ? 1 : 0,
+            // What it is asked to pass is the writes too (task G.29). The gate above searched them for secrets.
+            ...(planned.length > 0 ? { writes: planned.map((write) => ({ number: write.index, tool: write.path, arguments: shownArguments(write.argsJson) })) } : {}),
           });
         } catch {
           // A reviewer that breaks is a missing reviewer: the result stays unreviewed.
@@ -748,9 +756,11 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
         // The reviewer's own words are not passed on: only which criteria, by number.
         verification = "failed";
         const unmet = reviewed.unmet ?? [];
+        const criteriaUnmet = `that the result does not meet ${unmet.length === 1 ? "criterion" : "criteria"} ${unmet.join(", ")}`;
+        const wrongWrite = "a write that the request and the criteria do not ask for, or that does not do what they ask, so nothing was written and the result is withheld";
         const error: ExecWardError = {
           code: "review_blocked",
-          message: `the independent reviewer found that the result does not meet ${unmet.length === 1 ? "criterion" : "criteria"} ${unmet.join(", ")}, so it is withheld`,
+          message: `the independent reviewer found ${reviewed.writesRefused !== true ? `${criteriaUnmet}, so it is withheld` : unmet.length === 0 ? wrongWrite : `${criteriaUnmet}, and ${wrongWrite}`}`,
         };
         output = { status: "error", error, ...hygiene, report: report([error]) };
       } else {
@@ -764,7 +774,6 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
     // FR-42: the writes the script asked for are made now, as one set, or not at all. Only a
     // result that passed every check above has its writes made: a run that failed, was
     // refused something, was held or was blocked by the reviewer writes nothing.
-    const planned = host.writes ?? [];
     if (planned.length > 0) {
       if (output.status !== "completed" || !host.commitWrites) {
         changeSet = { planned: planned.length, outcome: "dropped", reason: "the run did not complete" };

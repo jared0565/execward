@@ -18,6 +18,24 @@
       "usd": 0.005861,
       "settled": true,
       "evidence": "docs/research/4.2.3-hosted-reviewer.json"
+    },
+    {
+      "at": "2026-12-23T08:37:40.919Z",
+      "what": "the reviewer on known-answer writes: --cap 0.06 --out docs/research/G.29-reviewer-on-writes.json",
+      "billedBy": "OpenAI",
+      "capUsd": 0.06,
+      "usd": 0.005398,
+      "settled": true,
+      "evidence": "docs/research/G.29-reviewer-on-writes.json"
+    },
+    {
+      "at": "2026-12-23T08:45:03.722Z",
+      "what": "the reviewer on known-answer writes: --cap 0.06 --out docs/research/G.29-reviewer-on-writes-2.json",
+      "billedBy": "OpenAI",
+      "capUsd": 0.06,
+      "usd": 0.007807,
+      "settled": true,
+      "evidence": "docs/research/G.29-reviewer-on-writes-2.json"
     }
   ]
 }
