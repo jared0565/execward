@@ -42,7 +42,7 @@ describe("the data-flow rule (FR-29)", () => {
     const { host, upstreamCalls } = setup();
     await host.callTool("github_get_file", {});
     await expect(host.callTool("github_web_search", { q: "CANARY-contents" })).rejects.toThrow(
-      'policy_denied: the run has read sensitive data from "github_get_file", and this tool can send data out',
+      'policy_denied: the run has asked for sensitive data from "github_get_file", and this tool can send data out',
     );
     expect(upstreamCalls).toEqual(["get_file"]);
     expect(host.securityError()?.code).toBe("policy_denied");
@@ -66,7 +66,8 @@ describe("the data-flow rule (FR-29)", () => {
     await expect(host.callTool("github_web_search", { q: "weather" })).rejects.toThrow("policy_denied");
   });
 
-  it("does not count a sensitive read that failed", async () => {
+  // Until task G.35 it did not. What a script learns from a failure is more than nothing.
+  it("counts a sensitive read that failed", async () => {
     const calls: string[] = [];
     const host = brokerHost({
       store: memoryPolicyStore([record("get_file", { sensitive: true }), record("web_search", { outbound: true })]),
@@ -78,7 +79,8 @@ describe("the data-flow rule (FR-29)", () => {
       definitionFor: async () => ({ description: "test tool", inputSchema: URL_SCHEMA }),
     });
     await host.callTool("github_get_file", {}).catch(() => undefined);
-    await expect(host.callTool("github_web_search", { q: "x" })).resolves.toBe("ok");
+    await expect(host.callTool("github_web_search", { q: "x" })).rejects.toThrow("policy_denied: the run has asked for sensitive data");
+    expect(calls).toEqual(["get_file"]);
   });
 
   describe("with destinations the owner has listed for the tool", () => {
@@ -94,7 +96,7 @@ describe("the data-flow rule (FR-29)", () => {
     it("still refuses a call that names no destination at all", async () => {
       const { host } = setup(listed);
       await host.callTool("github_get_file", {});
-      await expect(host.callTool("github_web_search", { q: "CANARY-contents" })).rejects.toThrow("policy_denied: the run has read sensitive data");
+      await expect(host.callTool("github_web_search", { q: "CANARY-contents" })).rejects.toThrow("policy_denied: the run has asked for sensitive data");
     });
 
     it("still refuses a destination that is not listed", async () => {

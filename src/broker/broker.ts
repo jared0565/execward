@@ -203,10 +203,15 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
   let taken = false;
   let ended: ExecWardError | undefined;
 
+  /** The first sensitive tool that was asked anything, whatever it answered. Set as the question goes out. */
+  let sensitiveAsked: string | undefined;
+  /** The first write that can send data out, to a destination the owner has not listed. */
+  let writeGoingOut: string | undefined;
+
   /**
    * The data-flow rule (FR-29). An outbound tool can send data out of the
    * project, so two things stop a call to one:
-   *   - the run has already read something sensitive, unless the owner has
+   *   - the run has already asked a sensitive tool something, unless the owner has
    *     listed destinations for this tool and the call names only those;
    *   - the arguments are unusually large, which is what carrying data out
    *     looks like.
@@ -223,18 +228,33 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
     }
   }
 
+  /** Whether a call can carry data to a place the owner has not listed for its tool. An empty list approves nothing. */
+  function goesOut(record: PolicyRecord, destinations: number): boolean {
+    return record.outbound && !(record.destinationAllowlist.length > 0 && destinations > 0);
+  }
+
   /**
-   * The first half of the data-flow rule on its own. It is asked twice: with the other
-   * checks, and again just before the call is sent, because a sibling call may have
-   * read something sensitive while this one waited on a store.
+   * The first half of the data-flow rule on its own. It is asked with the other checks, and
+   * again after each wait, last just before the call is sent or the write is kept, because a
+   * sibling call may have turned to a sensitive tool meanwhile.
+   *
+   * What counts is that the tool was asked, not that it gave something (task G.35). "There is
+   * no such file" is an answer too, and a script could send it on.
    */
   function checkSensitiveFlow(path: string, record: PolicyRecord, destinations: number): void {
-    if (!record.outbound) return;
-    const sensitive = reads.find((read) => read.sensitive);
-    // An empty destination list approves nothing, so by default every such call stops here.
-    const approved = record.destinationAllowlist.length > 0 && destinations > 0;
-    if (sensitive && !approved) {
-      deny(path, `the run has read sensitive data from "${sensitive.path}", and this tool can send data out`);
+    if (sensitiveAsked !== undefined && goesOut(record, destinations)) {
+      deny(path, `the run has asked for sensitive data from "${sensitiveAsked}", and this tool can send data out`);
+    }
+  }
+
+  /**
+   * The same rule the other way round, for writes. A write is sent only after the script has
+   * ended well, so a script that asked for one and then read something sensitive could tell
+   * one thing about it by whether it finishes (task G.35).
+   */
+  function checkNothingGoingOut(path: string, record: PolicyRecord): void {
+    if (record.sensitive && writeGoingOut !== undefined) {
+      deny(path, `the run has asked for a write with "${writeGoingOut}", which can send data out, and this tool reads sensitive data`);
     }
   }
 
@@ -515,7 +535,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       // The checks above wait on stores. Meanwhile a sibling call may have been refused, a
       // switch thrown or the time limit reached. Nothing is sent upstream for a run that is over.
       guard(path);
-      // Or a sibling may have read something sensitive: the rule is asked again at the last moment.
+      // Or a sibling may have asked a sensitive tool something: the rule is asked again.
       checkSensitiveFlow(path, record, destinations);
 
       if (record.tier !== 0) {
@@ -549,6 +569,8 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         // That waited. The run may have ended meanwhile.
         guard(path);
         if ("refused" in answer) deny(path, answer.refused.message);
+        // And a sibling may have asked a sensitive tool something in the meantime.
+        checkSensitiveFlow(path, record, destinations);
         // Kept with the write: what is approved and later sent is this write to these targets.
         const targets = "refused" in answer ? [] : answer.targets;
         plannedBytes += new TextEncoder().encode(argsJson).length;
@@ -558,6 +580,7 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         if (planned.length >= CHANGE_SET_LIMITS.maxWrites) end("quota_exceeded", path, `the run's limit of ${CHANGE_SET_LIMITS.maxWrites} writes was reached`);
         const write: PlannedWrite = { index: planned.length + 1, path, server: record.server, tool: record.tool, tier: record.tier, definitionHash: record.definitionHash, argsJson, policy: policyFingerprint(record), ...(targets.length > 0 ? { targets } : {}) };
         planned.push(write);
+        if (writeGoingOut === undefined && goesOut(record, destinations)) writeGoingOut = path;
         return dryRunAnswer(write.index);
       }
 
@@ -567,6 +590,9 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
       if (record.writesCode === true) deny(path, "the tool's policy record says both that it only reads and that it writes code");
       if (deps.effectOf && deps.effectOf(record) !== "read") deny(path, "the tool's policy record says it only reads, and its connector does not say so");
 
+      // Nothing is awaited between this, the note that the tool was asked, and the asking.
+      checkNothingGoingOut(path, record);
+      if (record.sensitive) sensitiveAsked ??= path;
       let result: unknown;
       try {
         result = await deps.upstream({ record, args });
@@ -575,8 +601,8 @@ export function brokerHost(deps: BrokerDeps): BrokerHost {
         upstreamFailed(path);
         if (record.sensitive) {
           // A sensitive tool's own words could carry what it guards, so they are not passed on:
-          // only that it failed, and the status code if it gave one. Nothing was delivered, so
-          // nothing counts as read, and a failed read does not block what comes after it.
+          // only that it failed, and the status code if it gave one. Nothing of the tool's data was
+          // delivered, so nothing is tagged as read. That it was asked is noted above.
           const status = (cause as { status?: unknown } | null)?.status;
           const coded = typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? ` with status ${status}` : "";
           // No `cause` either: it would carry the upstream's words across with the error.

@@ -55,6 +55,8 @@ describe("what a client is told about the code tool", () => {
     expect(code.annotations?.readOnlyHint).toBe(false);
     expect(code.description).toBe(`${CODE_TOOL_DESCRIPTION}\n\n${WRITES_GUIDANCE}`);
     for (const said of ["dryRun", "after the script ends", "paused", "does not repeat a write"]) expect(code.description).toContain(said);
+    // What the reviewer blocks, and what the data-flow rule refuses: either can close the project, so a client is told (tasks G.29 and G.35).
+    for (const said of ["stops one that was not asked for", "the facts that show it meets every condition", "a criterion of a write's own answer", "in either order"]) expect(code.description).toContain(said);
   });
 });
 

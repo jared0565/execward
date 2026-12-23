@@ -223,7 +223,7 @@ describe("F11: a sensitive read that lands while an outbound call waits", () => 
     quotaWait.resolve();
     await expect(outbound).rejects.toThrow("policy_denied");
     expect(sent).toEqual(["get_file"]);
-    expect(host.securityError()?.message).toContain("has read sensitive data");
+    expect(host.securityError()?.message).toContain("has asked for sensitive data");
   });
 });
 

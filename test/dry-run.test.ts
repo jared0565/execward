@@ -87,7 +87,7 @@ describe("the dry run records a script's writes and does not make them (FR-42, t
 
     const flow = broker();
     await flow.host.callTool("github_read_secrets", {});
-    await expect(flow.host.callTool("github_post_webhook", { title: "x" })).rejects.toThrow("policy_denied: the run has read sensitive data");
+    await expect(flow.host.callTool("github_post_webhook", { title: "x" })).rejects.toThrow("policy_denied: the run has asked for sensitive data");
     expect(flow.host.writes).toEqual([]);
 
     const cyclic: Record<string, unknown> = {};
