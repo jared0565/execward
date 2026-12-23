@@ -62,8 +62,8 @@ supported it (reported: 2 of 24 documented it).
 listed price for the model gpt-oss-20b ($0.20 a million input tokens, $0.30 a
 million output) that is about 12 Neurons, so the free allowance would cover
 several hundred reviews a day. Measured on 2026-12-23 on short cases: 12.6 Neurons, or
-about 790 reviews a day. Beyond the allowance a review costs slightly more there than on
-today's reviewer (`4.2.3-hosted-reviewer.md`).
+about 790 reviews a day. Beyond the allowance a review on it costs about twice what
+it costs on today's reviewer (`4.2.3-hosted-reviewer.md`).
 
 ## Rules that hold at every level
 
