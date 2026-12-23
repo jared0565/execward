@@ -20,6 +20,7 @@ import type { SettingsSeen, SettingsSeenStore } from "../mcp/switch-notice";
 import { INITIAL_CONTROL_STATE, type ControlState, type ControlStore } from "../console/control";
 import type { EscalationItem, EscalationStore } from "../console/escalations";
 import { DATA_CLASSES, type DataClass } from "../contracts/policy";
+import { isReviewLevel, type ReviewLevel } from "../contracts/review";
 import { STATS_MAX_GROUPS, type StatsDimension, type StatsStore } from "../meter/stats";
 
 /** The part of a D1 database these stores use. */
@@ -233,7 +234,7 @@ export function d1AttemptStore(db: StateDatabase): AttemptStore {
 export function d1ProjectStore(db: StateDatabase): ProjectStore {
   return {
     async get(project) {
-      const row = await db.prepare("SELECT data_class, client_ai_use, client_limit, dependency_allowlist FROM projects WHERE project = ?1").bind(project).first<ProjectRow>();
+      const row = await db.prepare("SELECT data_class, client_ai_use, client_limit, dependency_allowlist, review_level FROM projects WHERE project = ?1").bind(project).first<ProjectRow>();
       if (row === null) return undefined;
       return projectFromRow(project, row);
     },
@@ -245,27 +246,33 @@ interface ProjectRow {
   readonly client_ai_use: string | null;
   readonly client_limit: string | null;
   readonly dependency_allowlist: string | null;
+  readonly review_level: unknown;
 }
 
 /**
  * A stored row as a record. A data class or client choice that is not understood is refused,
  * so a run for it does not start. A dependency list that is not understood is an empty one:
- * it allows nothing, and it is no reason to stop runs that write no code.
+ * it allows nothing, and it is no reason to stop runs that write no code. A review level
+ * that is not understood is level 1: no reviewer is asked, and none is billed.
  */
 function projectFromRow(project: string, row: ProjectRow): ProjectRecord {
   if (!DATA_CLASSES.includes(row.data_class as DataClass)) throw new ProjectStoreError("the project's record holds an unknown data class");
   const listed = storedDependencyList(row.dependency_allowlist);
-  const list = listed.length === 0 ? {} : { dependencyAllowlist: listed };
-  if (row.client_ai_use === null && row.client_limit === null) return { project, dataClass: row.data_class as DataClass, ...list };
+  const level = row.review_level;
+  const rest = {
+    ...(listed.length === 0 ? {} : { dependencyAllowlist: listed }),
+    ...(level === null ? {} : { reviewLevel: isReviewLevel(level) ? level : (1 as const) }),
+  };
+  if (row.client_ai_use === null && row.client_limit === null) return { project, dataClass: row.data_class as DataClass, ...rest };
   if (row.client_ai_use !== null && row.client_ai_use !== "off") throw new ProjectStoreError("the project's record holds an unknown client choice");
   if (row.client_limit !== null && !DATA_CLASSES.includes(row.client_limit as DataClass)) throw new ProjectStoreError("the project's record holds an unknown client limit");
   const clientChoice: ClientChoice = { aiUse: row.client_ai_use === "off" ? "off" : "on", ...(row.client_limit === null ? {} : { limit: row.client_limit as DataClass }) };
-  return { project, dataClass: row.data_class as DataClass, clientChoice, ...list };
+  return { project, dataClass: row.data_class as DataClass, clientChoice, ...rest };
 }
 
 /** Every project with a record, by name. For the owner's console. */
 export async function listProjectRecords(db: StateDatabase): Promise<ProjectRecord[]> {
-  const { results } = await db.prepare("SELECT project, data_class, client_ai_use, client_limit, dependency_allowlist FROM projects ORDER BY project").all<ProjectRow & { project: string }>();
+  const { results } = await db.prepare("SELECT project, data_class, client_ai_use, client_limit, dependency_allowlist, review_level FROM projects ORDER BY project").all<ProjectRow & { project: string }>();
   return results.map((row) => projectFromRow(row.project, row));
 }
 
@@ -302,6 +309,18 @@ export async function setClientChoice(db: StateDatabase, project: string, choice
     .prepare("UPDATE projects SET client_ai_use = ?2, client_limit = ?3 WHERE project = ?1 RETURNING project")
     .bind(project, choice?.aiUse === "off" ? "off" : null, choice?.limit ?? null)
     .first<{ project: string }>();
+  return row !== null;
+}
+
+/**
+ * Records the level a project's results are reviewed at (task 4.2.7). Only for a project
+ * that has a record: returns `false`, and changes nothing, when it has none. `undefined`
+ * clears it, and the plan's standard level is then used. Whether the plan offers the level
+ * is the console's to check, and is checked again whenever a level is used.
+ */
+export async function setReviewLevel(db: StateDatabase, project: string, level: ReviewLevel | undefined): Promise<boolean> {
+  if (level !== undefined && !isReviewLevel(level)) throw new ProjectStoreError("that is not a review level");
+  const row = await db.prepare("UPDATE projects SET review_level = ?2 WHERE project = ?1 RETURNING project").bind(project, level ?? null).first<{ project: string }>();
   return row !== null;
 }
 

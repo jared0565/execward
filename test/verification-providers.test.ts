@@ -9,7 +9,7 @@ import type { RunReport } from "../src/contracts/code-tool";
 import { VERIFICATION_BUDGET } from "../src/limits";
 import { outboundFetch } from "../src/net/outbound";
 import { memoryVerificationSink, providersProblem, verificationAccess, VERIFICATION_HOSTS, VERIFICATION_MODELS, VERIFICATION_PROVIDER, VERIFICATION_PROVIDERS, VerificationRefused, type VerificationProvider, type VerificationRequest } from "../src/verify/model-access";
-import { firstProviderKeyOnly, productionReviewer } from "../src/verify/production";
+import { keyOnlyFor, productionReviewer } from "../src/verify/production";
 
 const DAY = 24 * 60 * 60_000;
 const FIRST: VerificationProvider = {
@@ -171,15 +171,16 @@ describe("production's providers", () => {
       keys.push((init?.headers as Record<string, string>).authorization ?? "");
       return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: '{"verdict":"pass","unmet":[]}' }] }], usage: { input_tokens: 10, output_tokens: 5 } });
     }) as typeof fetch;
-    const { forTheCheck } = productionReviewer({ key: () => "fake-stored-key", quotas: memoryQuotaStore(), now: () => 10 * DAY, fetch: inner });
+    const { checks } = productionReviewer({ env: { VERIFY_OPENAI_API_KEY: "fake-stored-key" }, quotas: memoryQuotaStore(), now: () => 10 * DAY, fetch: inner });
+    expect(checks.map((check) => check.level)).toEqual([4]);
     const report: RunReport = { runId: "run-1", scriptHash: "a".repeat(64), callsByTool: {}, recordsRead: 0, recordsWritten: 0, errors: [], retries: 0, assertions: { passed: 0, failed: 0 }, sideEffects: [], verification: "unreviewed", durationMs: 1 };
-    await forTheCheck.review({ runId: "run-1", project: "work", dataClass: "internal", criteria: ["It is a number."], output: 3, report, deterministicCheckPassed: true, tier: 0 });
+    await checks[0]?.reviewer.review({ runId: "run-1", project: "work", dataClass: "internal", criteria: ["It is a number."], output: 3, report, deterministicCheckPassed: true, tier: 0 });
     expect(urls).toEqual(["https://api.openai.com/v1/responses"]);
     expect(keys).toEqual(["Bearer fake-stored-key"]);
   });
 
   it("give that key to no other provider, which is then refused with nothing sent", async () => {
-    const credential = firstProviderKeyOnly(() => "fake-stored-key");
+    const credential = keyOnlyFor(VERIFICATION_PROVIDERS[0] as VerificationProvider, () => "fake-stored-key");
     expect(await credential(VERIFICATION_PROVIDERS[0] as VerificationProvider)).toBe("fake-stored-key");
     expect(await credential(SECOND)).toBeUndefined();
     expect(await credential({ ...SECOND, id: "OpenAI" })).toBeUndefined();

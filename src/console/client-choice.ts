@@ -7,7 +7,7 @@
  * for the signed-in owner, with a reason, and puts the change in the audit log.
  */
 import type { AuditLog } from "../audit/log";
-import { checkClientChoice, type ClientChoice, type ProjectRecord } from "../broker/exposure";
+import { checkClientChoice, without, type ClientChoice, type ProjectRecord } from "../broker/exposure";
 import { DATA_CLASSES } from "../contracts/policy";
 import { ConsoleChangeError, requireOwner, type Principal } from "./console";
 
@@ -69,7 +69,7 @@ export function clientChoices(deps: ClientChoiceDeps): ClientChoices {
       if (before === undefined) throw new ConsoleChangeError("that project has no record here, so nothing was changed. Use the project's exact name");
       // Nothing to change: no write, no log entry.
       if (same(before.clientChoice, choice)) return before;
-      const after: ProjectRecord = { project, dataClass: before.dataClass, ...(choice === undefined ? {} : { clientChoice: choice }), ...(before.dependencyAllowlist === undefined ? {} : { dependencyAllowlist: before.dependencyAllowlist }) };
+      const after: ProjectRecord = { ...without(before, "clientChoice"), ...(choice === undefined ? {} : { clientChoice: choice }) };
       const record = (): Promise<unknown> =>
         deps.audit.record({
           kind: "console_change",

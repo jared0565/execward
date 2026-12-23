@@ -91,6 +91,28 @@ export const VERIFICATION_BUDGET = {
   usdPerMonth: 1,
 } as const;
 
+/**
+ * What review level 2 may spend, on models Cloudflare hosts (tasks 4.2.5 and 4.2.8).
+ * Cloudflare gives an account 10,000 Neurons a day free, which is 11 cents at its price of
+ * $0.011 a thousand, and then bills. So a day's figure below 11 cents keeps the level
+ * inside the free allowance, as long as nothing else in the account uses it. Both count
+ * days in UTC. The month's figure is thirty such days. Not in use: no plan offers level 2.
+ */
+export const HOSTED_REVIEW_BUDGET = {
+  usdPerDay: 0.1,
+  usdPerMonth: 3,
+} as const;
+
+/**
+ * What review level 3 may spend of a customer's own money (task 4.2.6), counted here
+ * although the customer's provider bills it. The same as level 4's, until a customer asks
+ * for another. Not in use: no plan offers level 3.
+ */
+export const CUSTOMER_KEY_BUDGET = {
+  usdPerDay: 0.1,
+  usdPerMonth: 1,
+} as const;
+
 /** Spend caps on the platform itself. Model spend is capped separately, above. */
 export const SPEND_CAPS = {
   /** Cloudflare's price for one Dynamic Worker beyond the included 1,000 a month. */

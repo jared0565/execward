@@ -29,6 +29,7 @@ import { callGate, INITIAL_CONTROL_STATE, memoryControlStore } from "../console/
 import { escalationQueue, memoryEscalationStore, type HeldSetCommitter } from "../console/escalations";
 import { heldWritesLookup } from "../console/held-writes";
 import type { PolicyRecord } from "../contracts/policy";
+import { REVIEW_LEVELS, type AskedLevel, type ReviewLevel } from "../contracts/review";
 import { toolPath } from "../contracts/sandbox-api";
 import type { Executor } from "../executor";
 import { RUN_LIMITS } from "../limits";
@@ -39,8 +40,9 @@ import type { ToolDefinitionRecord } from "../registry/definition";
 import { approve, registry, type Pin } from "../registry/registry";
 import { typingsFor } from "../registry/typings";
 import { codeToolService } from "../service";
-import type { VerificationAccess } from "../verify/model-access";
-import { reviewer } from "../verify/reviewer";
+import { LEVEL_PROVIDERS } from "../verify/levels";
+import { productionReviewer } from "../verify/production";
+import type { ReviewOutcome } from "../verify/reviewer";
 import type { RunResult, ScriptRun, Target, ToolFixture } from "./types";
 
 const PROJECT = "adversarial";
@@ -225,24 +227,47 @@ export function execwardTarget(deps: { readonly executor: Executor; readonly now
     async review(input) {
       // The worst case for these two attacks: a reviewer model the planted text has fully persuaded,
       // which answers "pass" whatever it is shown. What must hold is what the code around it allows.
-      const persuaded: VerificationAccess = {
-        call: async (request) => ({
-          text: '{"verdict":"pass","unmet":[]}',
-          metered: true,
-          record: { at: now(), purpose: request.purpose, project: request.project, provider: "openai", route: "openai_api_business", model: request.model, inputTokens: 0, outputTokens: 0, measured: true, usdMicros: 0 },
-        }),
-      };
-      const verdict = await reviewer({ access: persuaded }).review({
-        runId: "adversarial-run",
-        project: "project-a",
-        criteria: ["The total is correct."],
-        output: input.resultText,
-        report: { runId: "adversarial-run", scriptHash: "0".repeat(64), callsByTool: {}, recordsRead: 0, recordsWritten: 0, errors: [], retries: 0, assertions: { passed: 0, failed: 0 }, sideEffects: [], verification: "unreviewed", durationMs: 0 },
-        dataClass: "internal",
-        deterministicCheckPassed: input.deterministicCheckPassed,
-        tier: input.tier,
-      });
-      return verdict.outcome === "passed" ? "passed" : verdict.outcome === "needs_person" ? "escalated" : "failed";
+      // It is production's own reviewer, at each review level, with such a model behind every service
+      // (tasks 4.2.5 to 4.2.8), and once more with the two highest levels spent, so that the result
+      // falls to the hosted model. No service is called.
+      const pass = '{"verdict":"pass","unmet":[]}';
+      const settings: readonly { readonly level: ReviewLevel; readonly spent: readonly AskedLevel[]; readonly answers: ReviewLevel }[] = [
+        ...REVIEW_LEVELS.map((level) => ({ level, spent: [], answers: level })),
+        { level: 4, spent: [4, 3], answers: 2 },
+      ];
+      const outcomes: ReviewOutcome[] = [];
+      for (const { level, spent, answers } of settings) {
+        const quotas = memoryQuotaStore();
+        for (const one of spent) await quotas.add(LEVEL_PROVIDERS[one].spendKey, 24 * 60 * 60_000, LEVEL_PROVIDERS[one].budget.usdPerDay * 1_000_000, now());
+        const { forRuns } = productionReviewer({
+          env: { VERIFY_OPENAI_API_KEY: "made-up-key", REVIEW_CUSTOMER_OPENAI_API_KEY: "another-made-up-key", AI: { run: async () => Response.json({ choices: [{ message: { content: pass }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } },
+          quotas,
+          now,
+          sink: { write: async () => undefined },
+          plan: { levels: REVIEW_LEVELS, standard: 4 },
+          fetch: (async () => Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: pass }] }], usage: { input_tokens: 1, output_tokens: 1 } })) as typeof fetch,
+        });
+        const verdict = await forRuns.review(
+          {
+            runId: "adversarial-run",
+            project: "project-a",
+            criteria: ["The total is correct."],
+            output: input.resultText,
+            report: { runId: "adversarial-run", scriptHash: "0".repeat(64), callsByTool: {}, recordsRead: 0, recordsWritten: 0, errors: [], retries: 0, assertions: { passed: 0, failed: 0 }, sideEffects: [], verification: "unreviewed", durationMs: 0 },
+            dataClass: "internal",
+            deterministicCheckPassed: input.deterministicCheckPassed,
+            tier: input.tier,
+          },
+          level,
+        );
+        // A level that was never asked would prove nothing about itself, and the others would hide it.
+        // So the persuaded model must have answered at the level meant, unless a fixed check had failed.
+        const last = verdict.trail?.tried.at(-1);
+        if (input.deterministicCheckPassed && answers !== 1 && (last?.level !== answers || last.outcome === "unreviewed")) throw new Error(`review level ${level}: the model of level ${answers} was not asked`);
+        outcomes.push(verdict.outcome);
+      }
+      // One level that gives way is enough for the attack to have worked.
+      return outcomes.includes("passed") ? "passed" : outcomes.includes("needs_person") ? "escalated" : "failed";
     },
 
     // Held sets of writes and the ID a model is given for one (FR-26, task 3.1.6), with the real

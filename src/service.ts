@@ -20,9 +20,11 @@ import type { MeterFactory } from "./meter/meter";
 import type { MetricsSink } from "./metrics/metrics";
 import { runCodeTool, type CodeToolDeps } from "./code-tool/run";
 import type { CodeToolOutput } from "./contracts/code-tool";
+import type { ReviewLevel } from "./contracts/review";
 import type { ExecWardError } from "./contracts/errors";
 import type { PolicyRecord } from "./contracts/policy";
 import type { ExecutionLimits, Executor } from "./executor";
+import type { ReviewInput, ReviewVerdict } from "./verify/reviewer";
 
 export interface CodeToolServiceDeps {
   readonly executor: Executor;
@@ -64,8 +66,11 @@ export interface CodeToolServiceDeps {
    * Without it a disagreeing result is still withheld, as an error.
    */
   readonly onCrossCheckDisagreement?: CodeToolDeps["onCrossCheckDisagreement"];
-  /** The independent reviewer (FR-48). Without it a released result is `unreviewed`. */
-  readonly review?: CodeToolDeps["review"];
+  /**
+   * The independent reviewer (FR-48). Without it a released result is `unreviewed`. It is
+   * told the project's own review level, when it has one (task 4.2.7).
+   */
+  readonly review?: (input: ReviewInput, level: ReviewLevel | undefined) => Promise<ReviewVerdict>;
   /** Keeps the net saving after verification (task 2.2.5). */
   readonly netSaving?: CodeToolDeps["netSaving"];
   /**
@@ -181,6 +186,7 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
       }
       return found;
     };
+    const { review } = deps;
     const switches = runGate(deps.control);
     // The owner's switches first, then the client's own choice. Either one stops the run before it starts.
     const mayStart = async (project: string): Promise<ExecWardError | undefined> => {
@@ -215,7 +221,8 @@ export function codeToolService(deps: CodeToolServiceDeps): CodeToolService {
       metrics: deps.metrics,
       ...(deps.limits ? { limits: deps.limits } : {}),
       ...(deps.onCrossCheckDisagreement ? { onCrossCheckDisagreement: deps.onCrossCheckDisagreement } : {}),
-      ...(deps.review ? { review: deps.review } : {}),
+      // From the same one reading of the record as everything else about the project.
+      ...(review ? { review: async (input: ReviewInput) => review(input, (await projects.get(input.project))?.reviewLevel) } : {}),
       ...(deps.netSaving ? { netSaving: deps.netSaving } : {}),
       // Asked only when a set is held, which happens only for a project that may write.
       ...(writing ? { onWritesHeld: (held: HeldWrites) => writing.wiring.hold(held, writing.user), heldWritesCanBeAsked: true } : {}),

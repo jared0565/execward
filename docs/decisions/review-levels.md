@@ -1,8 +1,9 @@
 # Review levels: internal or paid, set by plan
 
 Date: 2026-11-30. Requirements: FR-48, FR-51. Status: **a design the
-project owner approved on 2026-11-30. Nothing in it is built. No money has been
-spent on it. Each step that can bill still needs the owner's approval.**
+project owner approved on 2026-11-30. All four levels were built on 2026-12-23
+(`4.2.5-review-levels-built.md`). In production only levels 1 and 4 are on offer.
+Switching on another, and each step that can bill, still needs the owner's approval.**
 
 ## Why
 
@@ -125,12 +126,15 @@ project owner to set.
 3. The account's plan and which hosted models it may call are checked. A change in
    July 2026 put some models behind the paid plan.
 4. The two reviewer cases in the adversarial suite (tests that try to fool the
-   system) pass at each level.
-5. A spent allowance is seen to fall back, and to say so in the report.
+   system) pass at each level. Done on 2026-12-23, with stand-ins for the models that
+   the planted text has fully persuaded.
+5. A spent allowance is seen to fall back, and to say so in the report. Done on
+   2026-12-23 in tests. No live level has run out.
 
 ## Limits
 
-1. No level but today's is built. The known-answer cases are measured (task 4.2.3).
+1. Levels 2 and 3 are built and have never run for real. The known-answer cases are
+   measured for level 2's model, by another way in than the one it will use.
 2. A model's review can be wrong. It adds no security power at any level. The
    fixed checks and the broker's policy do that.
 3. Level 2 is less independent than level 4 whenever the hosted model is of the
@@ -148,9 +152,10 @@ project owner to set.
 ## The tasks
 
 `TASKS.md`, section 4.2 (tasks 4.2.1 to 4.2.9). Done: 4.2.1 (approved), 4.2.2 (the
-data terms), 4.2.3 (the measurement) and 4.2.4 (verification can describe more than one provider, each with
-its own host, models, cap and count of spend). Production still has one provider:
-adding another is the project owner's decision, after its terms are read.
+data terms), 4.2.3 (the measurement), 4.2.4 (verification can describe more than one provider, each with
+its own host, models, cap and count of spend) and 4.2.5 to 4.2.8 (the levels, their choice
+for each project, the fall-back and the report). Production still has one provider:
+switching on another is the project owner's decision, after its terms are read.
 
 ## Sources, read on 2026-11-30
 

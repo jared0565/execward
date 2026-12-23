@@ -250,7 +250,8 @@ export async function productionService(env: McpEnv, now: () => number, labels: 
       await Promise.allSettled([quotaNetSavingStore(d1QuotaStore(db)).add(entry, now()), d1StatsStore(db).write(statsRowOf(entry.record, now(), entry.verification))]);
     },
     // While the daily check has the reviewer switched off (task 2.2.4), it is not asked either.
-    review: (input) => productionReviewer({ key: () => env.VERIFY_OPENAI_API_KEY, quotas: d1QuotaStore(db), now }).forRuns.review(input),
+    // Which reviewer is asked depends on the project's review level (task 4.2.7).
+    review: productionReviewer({ env, quotas: d1QuotaStore(db), now }).forRuns.review,
     // FR-43: a critical figure that does not match goes to the owner's queue, and the result is held.
     async onCrossCheckDisagreement(held) {
       const queue = escalationQueue({ store: d1EscalationStore(db), control: d1ControlStore(db), audit: auditLog(d1AuditStore(db), now), now, newId: () => crypto.randomUUID() });

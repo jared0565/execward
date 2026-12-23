@@ -31,6 +31,7 @@
 import { inertJson } from "../code-tool/present";
 import type { RunReport } from "../contracts/code-tool";
 import type { DataClass } from "../contracts/policy";
+import type { ReviewTrail } from "../contracts/review";
 import { VerificationFailed, VerificationRefused, type VerificationAccess, type VerificationUsageRecord } from "./model-access";
 
 /** The model the reviewer uses: the owner's decision of 2026-11-25. Its price is in `VERIFICATION_MODELS`. */
@@ -63,7 +64,13 @@ export type UnreviewedReason =
   /** The reviewer passed an output it was sent only the start of. */
   | "output_cut"
   /** The daily check found the reviewer model failing and switched it off (task 2.2.4). */
-  | "reviewer_off";
+  | "reviewer_off"
+  /** The project's review level is 1: nobody is asked (task 4.2.7, ./levels.ts). */
+  | "fixed_checks_only"
+  /** Cloudflare's free allowance for hosted models is spent (task 4.2.8). */
+  | "allowance_spent"
+  /** The provider did not accept the key (task 4.2.6). */
+  | "key_refused";
 
 export interface ReviewInput {
   readonly runId: string;
@@ -91,6 +98,8 @@ export interface ReviewVerdict {
   readonly detail?: string;
   /** What the call cost, when one was made. */
   readonly usage?: VerificationUsageRecord;
+  /** The level the result was due and every level tried for it (./levels.ts). For the run report. */
+  readonly trail?: ReviewTrail;
 }
 
 export interface Reviewer {
@@ -191,7 +200,8 @@ export function reviewer(deps: ReviewerDeps): Reviewer {
         usage = reply.record;
       } catch (cause) {
         if (cause instanceof VerificationRefused) return { outcome: "unreviewed", reason: "reviewer_refused", detail: cause.reason };
-        return { outcome: "unreviewed", reason: "reviewer_failed", ...(cause instanceof VerificationFailed ? { detail: cause.message.slice(0, 200) } : {}) };
+        const kind = cause instanceof VerificationFailed && cause.kind !== "other" ? cause.kind : undefined;
+        return { outcome: "unreviewed", reason: kind ?? "reviewer_failed", ...(cause instanceof VerificationFailed ? { detail: cause.message.slice(0, 200) } : {}) };
       }
 
       const read = readVerdict(text, criteria.length);

@@ -12,9 +12,10 @@ import type { NetSavingReport } from "../meter/net-saving";
 import type { StatsReport } from "../meter/stats";
 import { renderArguments } from "../broker/change-set";
 import { DependencyListError, typedDependencyList } from "../broker/dependency-list";
-import type { ClientChoice } from "../broker/exposure";
+import type { ClientChoice, ProjectRecord } from "../broker/exposure";
 import { MAX_WRITE_TARGETS } from "../broker/write-door";
 import { DATA_CLASSES, type DataClass } from "../contracts/policy";
+import { REVIEW_LEVELS } from "../contracts/review";
 import type { ClientChoices } from "./client-choice";
 import { ConsoleAccessError, ConsoleChangeError, type OwnerConsole, type Principal } from "./console";
 import type { ControlState } from "./control";
@@ -23,6 +24,7 @@ import type { EscalationItem, EscalationQueue } from "./escalations";
 import { TEST_EMAIL } from "./mailer";
 import type { Mailer } from "./notify";
 import { consolePage } from "./page";
+import type { ReviewLevels } from "./review-level";
 
 export const CONSOLE_PATH = "/console";
 /** A header a page on another site cannot add to a request without the browser asking first. */
@@ -64,6 +66,12 @@ export interface QueueItemView {
   readonly safeAction: string;
   readonly recommended: { readonly optionId: string; readonly rule: string };
   readonly options: readonly { readonly id: string; readonly label: string; readonly effect: string; readonly reversible: boolean; readonly needsReason: boolean }[];
+}
+
+/** The projects, and the level each one's results are reviewed at within the plan, whatever level is stored. */
+function projectsView(deps: { readonly reviewLevels?: ReviewLevels }, projects: readonly ProjectRecord[]) {
+  const { reviewLevels } = deps;
+  return { projects, ...(reviewLevels === undefined ? {} : { levels: Object.fromEntries(projects.map((record) => [record.project, reviewLevels.levelOf(record)])) }) };
 }
 
 /** A target as the door for writes names one: a kind and a number or plain name, such as `github:repository:12`. */
@@ -129,6 +137,8 @@ export interface ConsoleHttpDeps {
   readonly clientChoices?: ClientChoices;
   /** The dependencies each project may add (task 3.2.2). The projects address, which lists them, comes with `clientChoices`. */
   readonly dependencyLists?: DependencyLists;
+  /** The review level of each project (task 4.2.7). It too is listed at the projects address. */
+  readonly reviewLevels?: ReviewLevels;
   readonly principal: Principal;
   /** A fresh random value per response, for the page's one script and one style block. */
   readonly nonce: () => string;
@@ -224,7 +234,7 @@ export async function consoleResponse(request: Request, deps: ConsoleHttpDeps): 
       await deps.console.state(deps.principal);
       const nonce = deps.nonce();
       const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
-      return new Response(consolePage(nonce), { headers: headers({ "content-type": "text/html; charset=utf-8", "content-security-policy": policy }) });
+      return new Response(consolePage(nonce, deps.reviewLevels?.choices), { headers: headers({ "content-type": "text/html; charset=utf-8", "content-security-policy": policy }) });
     }
     if (path === `${CONSOLE_PATH}/state` && request.method === "GET") {
       return json({ state: await deps.console.state(deps.principal) });
@@ -243,7 +253,7 @@ export async function consoleResponse(request: Request, deps: ConsoleHttpDeps): 
       return json({ stats: await deps.stats() });
     }
     if (path === `${CONSOLE_PATH}/projects` && request.method === "GET" && deps.clientChoices !== undefined) {
-      return json({ projects: await deps.clientChoices.list(deps.principal) });
+      return json(projectsView(deps, await deps.clientChoices.list(deps.principal)));
     }
     if (path === `${CONSOLE_PATH}/action` && request.method === "POST") {
       // Who is asking is settled before anything the request carries is read.
@@ -282,7 +292,7 @@ export async function consoleResponse(request: Request, deps: ConsoleHttpDeps): 
         // AI use on with no limit is no choice at all: the record goes back to having none.
         const choice: ClientChoice | undefined = aiUse === "on" && limit === "" ? undefined : { aiUse, ...(limit === "" ? {} : { limit: limit as DataClass }) };
         await deps.clientChoices.set(deps.principal, field(sent, "project"), choice, field(sent, "reason"));
-        return json({ state: await deps.console.state(deps.principal), projects: await deps.clientChoices.list(deps.principal) });
+        return json({ state: await deps.console.state(deps.principal), ...projectsView(deps, await deps.clientChoices.list(deps.principal)) });
       }
       if (sent.action === "set_dependency_list") {
         if (deps.dependencyLists === undefined || deps.clientChoices === undefined) return json({ error: "not_changed", message: "dependency lists are not set up" }, 409);
@@ -297,7 +307,16 @@ export async function consoleResponse(request: Request, deps: ConsoleHttpDeps): 
           throw new BadRequest(error instanceof DependencyListError ? error.message : '"names" is not a list of package names');
         }
         await deps.dependencyLists.set(deps.principal, field(sent, "project"), names, field(sent, "reason"));
-        return json({ state: await deps.console.state(deps.principal), projects: await deps.clientChoices.list(deps.principal) });
+        return json({ state: await deps.console.state(deps.principal), ...projectsView(deps, await deps.clientChoices.list(deps.principal)) });
+      }
+      if (sent.action === "set_review_level") {
+        if (deps.reviewLevels === undefined || deps.clientChoices === undefined) return json({ error: "not_changed", message: "review levels are not set up" }, 409);
+        // Left empty, the project goes back to the plan's standard level.
+        const typed = field(sent, "level", { required: false });
+        const level = REVIEW_LEVELS.find((one) => String(one) === typed);
+        if (typed !== "" && level === undefined) throw new BadRequest('"level" must be a review level, or left empty');
+        await deps.reviewLevels.set(deps.principal, field(sent, "project"), level, field(sent, "reason"));
+        return json({ state: await deps.console.state(deps.principal), ...projectsView(deps, await deps.clientChoices.list(deps.principal)) });
       }
       if (sent.action === "test_email") {
         if (deps.mailer === undefined) return json({ error: "not_changed", message: "email is not set up" }, 409);

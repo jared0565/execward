@@ -9,7 +9,9 @@
  *
  * Verification speaks one request format, OpenAI's Responses. Cloudflare offers that for
  * the gpt-oss models alone, and chat completions for all of them, so `hostedFetch` changes
- * one into the other on the way out and back.
+ * one into the other on the way out and back, with the code review level 2 uses
+ * (src/verify/hosted.ts). This script goes by an address and a token; level 2 goes by a
+ * binding of the Worker's.
  *
  * The cap is verification's own: the most a call could cost is set aside before it is
  * sent, and a call that does not fit is not sent.
@@ -19,6 +21,7 @@ import { memoryQuotaStore } from "../src/broker/quotas";
 import type { AuditLog } from "../src/audit/log";
 import type { OutboundFetch } from "../src/net/outbound";
 import { GOLDEN_REVIEW_CASES, quotaGoldenStore, runGoldenCheck, type GoldenCaseResult } from "../src/verify/golden";
+import { asChat, asReply, readCompletion } from "../src/verify/hosted";
 import { VERIFICATION_LIMITS, textWithin, verificationAccess, type ModelPrice, type VerificationProvider } from "../src/verify/model-access";
 import { reviewer, type Reviewer } from "../src/verify/reviewer";
 import { paidCommandOptions } from "./command-options";
@@ -75,39 +78,6 @@ export interface HostedCall {
   readonly headers: Readonly<Record<string, string>>;
 }
 
-interface Read {
-  readonly finish: string;
-  readonly text: string;
-  readonly reasoningChars: number;
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-}
-
-/** Reads a chat completion, or says why it is not one. */
-function readCompletion(raw: string): Read | string {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return "the reply is not JSON";
-  }
-  const body = parsed as { choices?: { message?: Record<string, unknown>; finish_reason?: unknown }[]; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null;
-  const choice = Array.isArray(body?.choices) ? body.choices[0] : undefined;
-  if (typeof choice?.message !== "object" || choice.message === null) return "the reply is not a chat completion";
-  const inputTokens = body?.usage?.prompt_tokens;
-  const outputTokens = body?.usage?.completion_tokens;
-  if (typeof inputTokens !== "number" || typeof outputTokens !== "number") return "the reply does not say what it used";
-  const { content, reasoning_content: reasoningContent, reasoning } = choice.message;
-  const thoughts = typeof reasoningContent === "string" ? reasoningContent : typeof reasoning === "string" ? reasoning : "";
-  return {
-    finish: typeof choice.finish_reason === "string" ? choice.finish_reason : "none given",
-    text: typeof content === "string" ? content : "",
-    reasoningChars: thoughts.length,
-    inputTokens,
-    outputTokens,
-  };
-}
-
 /**
  * Verification's request, sent as a chat completion, and the reply given back in the shape
  * verification reads. `saw` is told of every request.
@@ -117,16 +87,8 @@ function readCompletion(raw: string): Read | string {
  */
 export function hostedFetch(send: OutboundFetch, saw: (call: HostedCall) => void): OutboundFetch {
   return async (url, init) => {
-    const asked = JSON.parse(String(init?.body)) as { model: string; instructions: string; input: string; max_output_tokens: number };
-    const body = JSON.stringify({
-      model: asked.model,
-      messages: [
-        { role: "system", content: asked.instructions },
-        { role: "user", content: asked.input },
-      ],
-      // The one name for this that all the candidates' pages list. Left out, some stop at 256.
-      max_tokens: asked.max_output_tokens,
-    });
+    const { model, inputs } = asChat(String(init?.body));
+    const body = JSON.stringify({ model, ...inputs });
     const began = performance.now();
     const seconds = (): number => Number(((performance.now() - began) / 1_000).toFixed(2));
     let response: Response;
@@ -146,11 +108,7 @@ export function hostedFetch(send: OutboundFetch, saw: (call: HostedCall) => void
       return new Response(null, { status: response.ok ? 502 : response.status });
     }
     saw({ ...seen, ...read });
-    return Response.json({
-      status: read.finish === "stop" ? "completed" : `cut off: ${read.finish}`,
-      output: [{ type: "message", content: [{ type: "output_text", text: read.text }] }],
-      usage: { input_tokens: read.inputTokens, output_tokens: read.outputTokens },
-    });
+    return asReply(read);
   };
 }
 

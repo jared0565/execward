@@ -19,6 +19,15 @@
       "sandboxes": 31,
       "approval": "2026-12-22 Run (Recommended)",
       "note": "18 of 18 tests, none skipped. The test Worker was deployed from this commit a minute before (version 37cd38cf). It is the one run for the three that were owed: pull request 173's wrangler and workerd versions, task G.21's change to the executor, and task G.23's to src/limits.ts."
+    },
+    {
+      "at": "2026-12-23T05:14:53Z",
+      "commit": "d9d856b9bb77adb3c58a1fd2da6fd607773d61d2",
+      "scope": "sandbox",
+      "result": "passed",
+      "sandboxes": 31,
+      "approval": "2026-12-23 Run",
+      "note": "18 of 18 tests, none skipped. The test Worker was deployed from this commit a minute before (version ea59fde3). The commit is on the branch of the pull request for tasks 4.2.5 to 4.2.8, before it was merged as one commit. If git does not know it, fetch it from that pull request's own ref on GitHub (refs/pull/<number>/head)."
     }
   ],
   "owed": []

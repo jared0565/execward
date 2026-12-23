@@ -170,6 +170,12 @@ function whyUnchecked(reviewed: ReviewVerdict | undefined, reviewer: boolean): s
       return "the result is too long for it to read whole";
     case "reviewer_off":
       return "it is switched off";
+    case "fixed_checks_only":
+      return "this project is set to the fixed checks alone";
+    case "allowance_spent":
+      return "its free allowance is spent";
+    case "key_refused":
+      return "its key was refused";
     default:
       return "it gave no answer that could be used";
   }
@@ -398,6 +404,8 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
   let gateChecks: readonly GateCheck[] | undefined;
   let criteria: RunReport["criteria"];
   let crossChecks: RunReport["crossChecks"];
+  // Set once a review was asked for: the level, and every service tried.
+  let trail: RunReport["review"];
   // Writes that were made, in order (FR-42). Empty until a change set is committed.
   const sideEffects: { tool: string; summary: string }[] = [];
   let writesMade = 0;
@@ -415,6 +423,7 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
     sideEffects: [...sideEffects],
     ...(criteria ? { criteria } : {}),
     ...(crossChecks ? { crossChecks } : {}),
+    ...(trail ? { review: trail } : {}),
     verification,
     // On Cloudflare the clock stands still while a script computes, so this is the time spent
     // waiting on calls and is too low for a script that mostly computes. It decides nothing.
@@ -732,6 +741,7 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
           reviewed = undefined;
         }
       }
+      trail = reviewed?.trail;
       if (reviewed?.outcome === "blocked") {
         // The reviewer's own words are not passed on: only which criteria, by number.
         verification = "failed";
@@ -745,7 +755,7 @@ async function runOnce(rawInput: unknown, deps: CodeToolDeps, note: { tool?: str
         if (reviewed?.outcome === "passed") verification = "passed";
         // The report was drawn up before the reviewer was asked. Its time must include the wait for the
         // reviewer. (Seen on production, 2026-11-25: a reviewed run reported 148 ms and took 3.4 seconds.)
-        output = { ...output, report: { ...output.report, verification, ...(reviewed === undefined ? {} : { durationMs: Math.max(0, deps.now() - started) }) } };
+        output = { ...output, report: { ...output.report, verification, ...(trail ? { review: trail } : {}), ...(reviewed === undefined ? {} : { durationMs: Math.max(0, deps.now() - started) }) } };
       }
     }
 

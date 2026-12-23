@@ -26,7 +26,7 @@ import { record } from "./fixtures/policy";
 
 const CLEARED = { cleared: true };
 const APPROVED: ProviderRouteId[] = ["anthropic_api_commercial", "openai_api_business", "chatgpt_business_enterprise"];
-const NOT_APPROVED: ProviderRouteId[] = ["claude_personal_plan", "chatgpt_personal_plan", "unknown"];
+const NOT_APPROVED: ProviderRouteId[] = ["claude_personal_plan", "chatgpt_personal_plan", "cloudflare_hosted_models", "openai_api_customer_key", "unknown"];
 
 describe("which provider routes may receive which data (FR-38)", () => {
   it("covers every route, approved or not", () => {

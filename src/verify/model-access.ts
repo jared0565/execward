@@ -19,6 +19,9 @@
  *
  * Everything fails closed: no key, no price for the model, no answer from the
  * counter, and nothing is sent.
+ *
+ * A model hosted by Cloudflare is reached by a binding of the Worker's own, not by an
+ * address and a key (task 4.2.5, ./hosted.ts). All of the above holds for it but the key.
  */
 import { CLIENT_DATA_GATE, isAbove, providerCeiling, type Gate, type ProviderRouteId } from "../broker/exposure";
 import type { QuotaStore } from "../broker/quotas";
@@ -62,6 +65,21 @@ export interface VerificationProvider {
   readonly spendKey: string;
 }
 
+/**
+ * A provider reached through a binding of the Worker's own (task 4.2.5): the models that
+ * Cloudflare hosts. There is no address and no key, so none is asked for and none is sent.
+ */
+export interface BoundProvider extends Omit<VerificationProvider, "host" | "endpoint" | "secret"> {
+  /** The name of the Worker's binding. */
+  readonly binding: "AI";
+}
+
+/** Any provider a call can go to. */
+export type AnyVerificationProvider = VerificationProvider | BoundProvider;
+
+/** The way to the hosted models: a request body in verification's format, answered in it (./hosted.ts). */
+export type HostedDoor = (body: string, signal: AbortSignal) => Promise<Response>;
+
 /** The one provider verification uses today: the owner's decision of 2026-11-25. */
 export const VERIFICATION_PROVIDER = {
   id: "openai",
@@ -104,22 +122,27 @@ export const VERIFICATION_HOSTS: readonly string[] = VERIFICATION_PROVIDERS.map(
  * that is not on the provider's own host, or two providers sharing a name, a host, a
  * count of spend or a model. Checked when access is built, so a mistake stops every call.
  */
-export function providersProblem(providers: readonly VerificationProvider[]): string | undefined {
+export function providersProblem(providers: readonly AnyVerificationProvider[]): string | undefined {
   const seen = { id: new Set<string>(), host: new Set<string>(), spendKey: new Set<string>(), model: new Set<string>() };
   for (const provider of providers) {
-    let url: URL | undefined;
-    try {
-      url = new URL(provider.endpoint);
-    } catch {
-      // Not an address. Refused below.
+    if ("binding" in provider) {
+      if (provider.binding !== "AI") return `"${provider.id}" has no binding`;
+      if (provider.id === "" || provider.spendKey === "") return "a provider has no name or no count of spend";
+    } else {
+      let url: URL | undefined;
+      try {
+        url = new URL(provider.endpoint);
+      } catch {
+        // Not an address. Refused below.
+      }
+      if (url === undefined || url.protocol !== "https:" || url.host !== provider.host) return `the address of "${provider.id}" is not on its own host`;
+      if (provider.id === "" || provider.spendKey === "" || provider.secret === "") return "a provider has no name, no count of spend or no secret";
+      if (seen.host.has(provider.host)) return `two providers share the host of "${provider.id}"`;
+      seen.host.add(provider.host);
     }
-    if (url === undefined || url.protocol !== "https:" || url.host !== provider.host) return `the address of "${provider.id}" is not on its own host`;
-    if (provider.id === "" || provider.spendKey === "" || provider.secret === "") return "a provider has no name, no count of spend or no secret";
     if (seen.id.has(provider.id)) return `two providers are named "${provider.id}"`;
-    if (seen.host.has(provider.host)) return `two providers share the host of "${provider.id}"`;
     if (seen.spendKey.has(provider.spendKey)) return `two providers share a count of spend, "${provider.spendKey}"`;
     seen.id.add(provider.id);
-    seen.host.add(provider.host);
     seen.spendKey.add(provider.spendKey);
     for (const model of Object.keys(provider.models)) {
       // One model name, one provider: otherwise which company is asked, and billed, would depend on order.
@@ -147,6 +170,8 @@ export type RefusalReason =
   | "provider_not_approved_for_data"
   | "bad_request"
   | "no_credential"
+  /** The binding to the hosted models is not there (task 4.2.5). */
+  | "not_set_up"
   | "budget_exceeded"
   | "budget_unavailable";
 
@@ -161,9 +186,26 @@ export class VerificationRefused extends Error {
   }
 }
 
+/**
+ * What a failure means, where that decides what happens next (task 4.2.8). Known by a
+ * status or a code, never by words a provider wrote.
+ */
+export type FailureKind =
+  /** Cloudflare says that the account's free allowance for the day is spent. */
+  | "allowance_spent"
+  /** The provider did not accept the key. */
+  | "key_refused"
+  | "other";
+
 /** The call was sent and did not produce an answer. What was set aside for it stays counted. */
 export class VerificationFailed extends Error {
   override readonly name = "VerificationFailed";
+  constructor(
+    message: string,
+    readonly kind: FailureKind = "other",
+  ) {
+    super(message);
+  }
 }
 
 export interface VerificationRequest {
@@ -211,10 +253,13 @@ export interface VerificationDeps {
   /**
    * Gives the dedicated key at the moment a request is sent. `undefined` when there is none.
    * It is told which provider the request is for, and must give that provider's key only.
+   * It is not asked for a provider that is reached by a binding: that one has no key.
    */
   readonly credential: (provider: VerificationProvider) => string | undefined | Promise<string | undefined>;
   /** Must be an `outboundFetch` limited to the hosts of the providers in use. */
   readonly fetch: OutboundFetch;
+  /** The way to the hosted models. Left out, a provider that needs it is refused. */
+  readonly hosted?: HostedDoor;
   readonly quotas: QuotaStore;
   readonly sink: VerificationSink;
   readonly now: () => number;
@@ -224,7 +269,7 @@ export interface VerificationDeps {
   readonly budget?: VerificationBudget;
   readonly gate?: Gate;
   /** The providers that may be called. Left out: `VERIFICATION_PROVIDERS`. */
-  readonly providers?: readonly VerificationProvider[];
+  readonly providers?: readonly AnyVerificationProvider[];
 }
 
 export interface VerificationReply {
@@ -305,13 +350,13 @@ export async function textWithin(response: Response, maxBytes: number): Promise<
 
 export function verificationAccess(deps: VerificationDeps): VerificationAccess {
   const gate = deps.gate ?? CLIENT_DATA_GATE;
-  const given = deps.providers ?? VERIFICATION_PROVIDERS;
+  const given: readonly AnyVerificationProvider[] = deps.providers ?? VERIFICATION_PROVIDERS;
   // `models` and `budget` stand in for the first provider's own, as they did when there was one.
   const providers = given.map((provider, at) => (at === 0 ? { ...provider, models: deps.models ?? provider.models, budget: deps.budget ?? provider.budget } : provider));
   const unsound = providersProblem(providers);
 
   /** Sets `amount` aside in both of the provider's windows. Returns the refusal, or `undefined` when it fits. */
-  async function setAside(provider: VerificationProvider, amount: number, now: number): Promise<VerificationRefused | undefined> {
+  async function setAside(provider: AnyVerificationProvider, amount: number, now: number): Promise<VerificationRefused | undefined> {
     const SPEND_KEY = provider.spendKey;
     const budget = provider.budget;
     let day = false;
@@ -364,8 +409,11 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
       const bodyBytes = new TextEncoder().encode(body).length;
       if (bodyBytes > VERIFICATION_LIMITS.maxRequestBytes) throw new VerificationRefused("bad_request", "the request is larger than verification sends");
 
-      const key = await deps.credential(provider);
-      if (typeof key !== "string" || key === "") throw new VerificationRefused("no_credential", "verification has no credential");
+      const { hosted } = deps;
+      const key = "binding" in provider ? undefined : await deps.credential(provider);
+      if ("binding" in provider) {
+        if (hosted === undefined) throw new VerificationRefused("not_set_up", "the hosted models are not set up here");
+      } else if (typeof key !== "string" || key === "") throw new VerificationRefused("no_credential", "verification has no credential");
 
       // The most this call could cost. A token is never shorter than a byte, so the bytes bound the input tokens.
       const most = costMicros(price, bodyBytes + FRAMING_TOKENS, request.maxOutputTokens);
@@ -374,20 +422,21 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
       if (refusal !== undefined) throw refusal;
 
       let response: Response;
+      // A provider that does not answer must not hold a run open.
+      const signal = AbortSignal.timeout(VERIFICATION_LIMITS.timeoutMs);
       try {
-        response = await deps.fetch(provider.endpoint, {
-          method: "POST",
-          headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-          body,
-          // A provider that does not answer must not hold a run open.
-          signal: AbortSignal.timeout(VERIFICATION_LIMITS.timeoutMs),
-        });
-      } catch {
-        // The error's own text can hold the request. It is not passed on.
+        response =
+          "binding" in provider
+            ? await (hosted as HostedDoor)(body, signal)
+            : await deps.fetch(provider.endpoint, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body, signal });
+      } catch (cause) {
+        // Verification's own words about a hosted model, which has said already what went wrong.
+        if (cause instanceof VerificationFailed) throw cause;
+        // Any other error's text can hold the request. It is not passed on.
         throw new VerificationFailed("the verification provider could not be reached");
       }
       // The provider's own words are not passed on either: only the status.
-      if (!response.ok) throw new VerificationFailed(`the verification provider answered ${response.status}`);
+      if (!response.ok) throw new VerificationFailed(`the verification provider answered ${response.status}`, response.status === 401 || response.status === 403 ? "key_refused" : "other");
 
       const raw = await textWithin(response, VERIFICATION_LIMITS.maxReplyBytes);
       if (raw === undefined) throw new VerificationFailed("the verification provider's reply is larger than verification reads");
@@ -438,7 +487,7 @@ export function verificationAccess(deps: VerificationDeps): VerificationAccess {
 
       const result = textOf(parsed);
       if ("problem" in result) throw new VerificationFailed(`the verification model gave no answer: ${result.problem}`);
-      return { text: result.text.split(key).join("[removed]"), record, metered };
+      return { text: key === undefined ? result.text : result.text.split(key).join("[removed]"), record, metered };
     },
   };
 }

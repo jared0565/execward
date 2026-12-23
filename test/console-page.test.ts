@@ -11,7 +11,7 @@ const at = (text: string): number => {
 
 describe("the console page's layout (the design pass of 2026-11-25)", () => {
   it("puts what is waiting first, then stopping, before any figures", () => {
-    const order = ["Waiting for you", "Kill switch", "Code Mode", "Paused projects", "Client choices", "Packages a project may add", "Blocked tools", "Net saving after verification", "Stats", "Onboarding", "Email", "GitHub"].map((heading) => at(`<h2>${heading}</h2>`));
+    const order = ["Waiting for you", "Kill switch", "Code Mode", "Paused projects", "Client choices", "Packages a project may add", "Review level", "Blocked tools", "Net saving after verification", "Stats", "Onboarding", "Email", "GitHub"].map((heading) => at(`<h2>${heading}</h2>`));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
@@ -33,7 +33,7 @@ describe("the console page's layout (the design pass of 2026-11-25)", () => {
 
   it("labels every field", () => {
     const fields = [...body.matchAll(/<(?:input|select) id="([^"]+)"/g)].map((match) => match[1]);
-    expect(fields.sort()).toEqual(["choiceLimit", "choiceProject", "choiceReason", "choiceUse", "depNames", "depProject", "depReason", "killReason", "profile", "project", "projectReason", "tool", "toolReason", "writeRepo"]);
+    expect(fields.sort()).toEqual(["choiceLimit", "choiceProject", "choiceReason", "choiceUse", "depNames", "depProject", "depReason", "killReason", "levelLevel", "levelProject", "levelReason", "profile", "project", "projectReason", "tool", "toolReason", "writeRepo"]);
     for (const id of fields) expect(body, id).toMatch(new RegExp(`<label>[^<]*<(?:input|select) id="${id}"`));
   });
 

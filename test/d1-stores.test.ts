@@ -346,6 +346,46 @@ describe("database-backed stores, on a local D1 database", { timeout: 30_000 }, 
       expect(values(reply)).toEqual([{ project: "odd-list", dataClass: "internal" }]);
     });
 
+    it("stores a project's review level, only for a project with a record, beside its other settings (task 4.2.7)", async () => {
+      const reply = await stores([
+        ["projects", "put", { project: "acme", dataClass: "confidential" }],
+        ["projects", "setLevel", "acme", 2],
+        ["projects", "get", "acme"],
+        ["projects", "setChoice", "acme", { aiUse: "on", limit: "internal" }],
+        ["projects", "setDependencies", "acme", ["zod"]],
+        // Setting the class again, as the setup scripts do, leaves the level alone.
+        ["projects", "put", { project: "acme", dataClass: "internal" }],
+        ["projects", "list"],
+        ["projects", "setLevel", "never-set-up", 2],
+        ["projects", "get", "never-set-up"],
+        ["projects", "setLevel", "acme", 7],
+        ["projects", "setLevel", "acme"],
+        ["projects", "get", "acme"],
+      ]);
+      const settings = { clientChoice: { aiUse: "on", limit: "internal" }, dependencyAllowlist: ["npm:zod"] };
+      expect(values(reply)).toEqual([
+        null,
+        true,
+        { project: "acme", dataClass: "confidential", reviewLevel: 2 },
+        true,
+        true,
+        null,
+        [{ project: "acme", dataClass: "internal", ...settings, reviewLevel: 2 }],
+        // No record: nothing is written, and no record appears.
+        false,
+        null,
+        "error: that is not a review level",
+        true,
+        { project: "acme", dataClass: "internal", ...settings },
+      ]);
+    });
+
+    it("reads a stored review level it does not understand as level 1, where nobody is asked and nothing is billed", async () => {
+      const odd = ["7", "0", "'four'", "2.5"];
+      const reply = await stores(odd.map((_, index) => ["projects", "get", `odd-${index}`]), { rawSql: odd.map((level, index) => `INSERT INTO projects (project, data_class, review_level) VALUES ('odd-${index}', 'internal', ${level})`) });
+      expect(values(reply)).toEqual(odd.map((_, index) => ({ project: `odd-${index}`, dataClass: "internal", reviewLevel: 1 })));
+    });
+
     it("keeps the client's choice when the project's data class is set again, and clears it only when asked", async () => {
       const reply = await stores([
         ["projects", "put", { project: "acme", dataClass: "confidential" }],
