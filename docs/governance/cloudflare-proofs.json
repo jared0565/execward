@@ -22,12 +22,12 @@
     },
     {
       "at": "2026-12-23T05:14:53Z",
-      "commit": "d9d856b9bb77adb3c58a1fd2da6fd607773d61d2",
+      "commit": "5b21f328eacb64a45adf38652a1cf33c3e231e77",
       "scope": "sandbox",
       "result": "passed",
       "sandboxes": 31,
       "approval": "2026-12-23 Run",
-      "note": "18 of 18 tests, none skipped. The test Worker was deployed from this commit a minute before (version ea59fde3). The commit is on the branch of the pull request for tasks 4.2.5 to 4.2.8, before it was merged as one commit. If git does not know it, fetch it from that pull request's own ref on GitHub (refs/pull/<number>/head)."
+      "note": "18 of 18 tests, none skipped. The test Worker was deployed a minute before (version ea59fde3) from d9d856b, on the branch of pull request 205. The commit named here is that pull request as merged to main. The two differ only in the three records of this run, compared on 2026-12-23."
     }
   ],
   "owed": []

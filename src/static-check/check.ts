@@ -84,19 +84,29 @@ export const REACH_GLOBALS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
+ * Where a credential may begin: not in the middle of a word. The text searched is often in a
+ * written form (a script's source, JSON, an address), where what stands before it can be a code
+ * that ends in a letter or a digit: `\n` for a line break, `\u000a`, `\x0a`, `%20`, or a
+ * terminal's code for a colour, `[32m`. Such a code is not part of the word after it. (Until task G.34 it was taken for one, so a token at the
+ * start of a line was missed.)
+ */
+const START = String.raw`(?:(?<![A-Za-z0-9_])|(?<=\\[bfnrtv0])|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=\[[0-9;]{0,16}m))`;
+const shape = (rest: string): RegExp => new RegExp(START + rest);
+
+/**
  * Shapes of well-known credentials. A script has no reason to hold one, and a
  * script is stored in the audit log. Matching is by shape only.
  */
 export const SECRET_PATTERNS: readonly { readonly name: string; readonly pattern: RegExp }[] = [
-  { name: "a GitHub token", pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}/ },
-  { name: "a GitHub fine-grained token", pattern: /\bgithub_pat_[A-Za-z0-9_]{22,}/ },
-  { name: "an AWS access key", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
-  { name: "an Anthropic API key", pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
-  { name: "an OpenAI-style API key", pattern: /\bsk-(?!ant-)(?:proj-|or-v1-)?[A-Za-z0-9_-]{32,}/ },
-  { name: "a Slack token", pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
-  { name: "a Stripe live key", pattern: /\b[sr]k_live_[A-Za-z0-9]{16,}/ },
-  { name: "a Google API key", pattern: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { name: "a signed web token", pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
+  { name: "a GitHub token", pattern: shape("gh[pousr]_[A-Za-z0-9]{36,}") },
+  { name: "a GitHub fine-grained token", pattern: shape("github_pat_[A-Za-z0-9_]{22,}") },
+  { name: "an AWS access key", pattern: shape(String.raw`(?:AKIA|ASIA)[0-9A-Z]{16}\b`) },
+  { name: "an Anthropic API key", pattern: shape("sk-ant-[A-Za-z0-9_-]{20,}") },
+  { name: "an OpenAI-style API key", pattern: shape("sk-(?!ant-)(?:proj-|or-v1-)?[A-Za-z0-9_-]{32,}") },
+  { name: "a Slack token", pattern: shape("xox[abprs]-[A-Za-z0-9-]{10,}") },
+  { name: "a Stripe live key", pattern: shape("[sr]k_live_[A-Za-z0-9]{16,}") },
+  { name: "a Google API key", pattern: shape(String.raw`AIza[0-9A-Za-z_-]{35}\b`) },
+  { name: "a signed web token", pattern: shape(String.raw`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`) },
   { name: "a private key", pattern: new RegExp("-----BEGIN [A-Z ]*PRIVATE " + "KEY-----") },
 ];
 
